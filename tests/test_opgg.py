@@ -10,7 +10,7 @@ import pytest
 from lolbuilds.config import OpggSettings
 from lolbuilds.ddragon import ChampionCatalog, ItemCatalog, StaticData
 from lolbuilds.models import Target
-from lolbuilds.sources import BuildSourceError, InsufficientDataError
+from lolbuilds.sources import BuildSourceError, InsufficientDataError, SourceUnavailableError
 from lolbuilds.sources.opgg import (
     OpggClient,
     OpggSource,
@@ -197,3 +197,57 @@ def test_aram_targets_follow_the_option():
     assert on.aram_targets(["Fizz", "Ahri", "Fizz"]) == [Target("Ahri", "aram"), Target("Fizz", "aram")]
     off = OpggSource(static, OpggSettings(aram=False), client=None)
     assert off.aram_targets(["Fizz"]) == []
+
+
+# --------------------------------------------------------------------------- réponses avec lien final, repli ARAM
+
+def test_parse_toon_ignores_the_trailing_opgg_link():
+    raw = text("opgg_fizz_mid.txt").rstrip() + "OP.GG page: https://op.gg/lol/champions/fizz/build/mid?utm_source=opgg_mcp\n"
+    assert parse_toon(raw) == fizz()
+    assert parse_toon('class A: s\n\nA("a)b")OP.GG page: https://x') == {"s": "a)b"}
+
+
+def test_client_json_answer_with_trailing_link():
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        if body.get("method") == "initialize":
+            return httpx.Response(200, json={"jsonrpc": "2.0", "id": body["id"], "result": {}}, headers={"mcp-session-id": "s"})
+        if "id" not in body:
+            return httpx.Response(202)
+        return httpx.Response(200, json={"jsonrpc": "2.0", "id": body["id"], "result": {
+            "content": [{"type": "text", "text": '{"data": {"x": 1}}OP.GG page: https://op.gg'}]}})
+
+    client = OpggClient(interval=0, http=httpx.Client(transport=httpx.MockTransport(handler)))
+    assert client.call("tool", {}) == {"data": {"x": 1}}
+
+
+class AramlessClient(FakeClient):
+    """OP.GG sans stats d'ARAM pour le champion : seul le build classé répond."""
+
+    def call(self, tool: str, arguments: dict) -> object:
+        self.calls.append((tool, arguments))
+        if tool == "lol_get_champion_analysis" and arguments.get("game_mode") == "aram":
+            raise InsufficientDataError("pas de stats d'ARAM")
+        return self.responses[tool]
+
+
+def test_aram_falls_back_to_the_most_played_ranked_build(static):
+    client = AramlessClient({"lol_get_champion_analysis": fizz(), "lol_list_lane_meta_champions": META})
+    b = OpggSource(static, OpggSettings(), client).fetch_build("Fizz", "aram")
+    assert b.role == "aram" and b.name == "Fizz ARAM"
+    assert b.itemSet["associatedMaps"] == [12] and b.itemSet["title"].startswith("[Auto] Fizz ARAM")
+    assert b.variants[0]["tags"] == ["Build classé Mid (pas de stats ARAM)"]
+    ranked = [args for tool, args in client.calls if tool == "lol_get_champion_analysis" and args["game_mode"] == "ranked"]
+    assert ranked and ranked[0]["position"] == "mid"  # rôle principal de Fizz
+
+
+def test_aram_does_not_fall_back_when_opgg_is_down(static):
+    class Down(FakeClient):
+        def call(self, tool, arguments):
+            self.calls.append((tool, arguments))
+            raise SourceUnavailableError("OP.GG indisponible")
+
+    client = Down({})
+    with pytest.raises(SourceUnavailableError):
+        OpggSource(static, OpggSettings(), client).fetch_build("Fizz", "aram")
+    assert len(client.calls) == 1

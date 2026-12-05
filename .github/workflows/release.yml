@@ -1,14 +1,20 @@
 name: Release
 
-# Un tag vX.Y.Z (identique à la version de pyproject.toml) construit l'installateur et l'exe portable
-# (un seul fichier, mis à jour depuis l'appli) sur Windows, puis publie la release GitHub. Lancé à la main, il construit seulement (artefacts).
+# Chaque push sur main construit l'installateur et l'exe portable sur Windows, puis publie une release GitHub
+# vX.Y.N : X.Y vient de pyproject.toml, N est le numéro de ce run (toujours croissant). L'appli lit la dernière
+# release de ce dépôt pour proposer la mise à jour. Lancé à la main (onglet Actions), il fait de même.
 on:
   push:
-    tags: ["v*"]
+    branches: [main]
   workflow_dispatch:
 
 permissions:
   contents: write
+
+# Deux pushes rapprochés : les releases sortent dans l'ordre, aucune n'est annulée en plein envoi.
+concurrency:
+  group: release
+  cancel-in-progress: false
 
 jobs:
   build:
@@ -20,19 +26,19 @@ jobs:
           python-version: "3.13"
           cache: pip
 
-      - name: Dépendances
-        run: pip install -e ".[dev,build]"
-
+      # Version X.Y.<run> écrite dans pyproject.toml et __init__.py avant tout (tests, exe, installateur).
       - name: Version
         id: version
         shell: pwsh
         run: |
-          $version = python -c "import tomllib; print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])"
-          if ($env:GITHUB_REF_TYPE -eq "tag" -and $env:GITHUB_REF_NAME -ne "v$version") {
-            Write-Error "Le tag $env:GITHUB_REF_NAME ne correspond pas à la version $version de pyproject.toml"
-            exit 1
-          }
+          $base = python -c "import tomllib; v = tomllib.load(open('pyproject.toml','rb'))['project']['version']; print('.'.join(v.split('.')[:2]))"
+          $version = "$base.${{ github.run_number }}"
+          python packaging/set_version.py $version
           "version=$version" >> $env:GITHUB_OUTPUT
+          Write-Host "Version $version"
+
+      - name: Dépendances
+        run: pip install -e ".[dev,build]"
 
       - name: Tests
         run: python -m pytest -q
@@ -84,10 +90,13 @@ jobs:
           path: release/*
 
       - name: Release GitHub
-        if: github.ref_type == 'tag'
         env:
           GH_TOKEN: ${{ github.token }}
+          COMMIT_MESSAGE: ${{ github.event.head_commit.message }}
         shell: pwsh
         run: |
-          gh release create "$env:GITHUB_REF_NAME" (Get-ChildItem release -File).FullName `
-            --title "lolbuilds ${{ steps.version.outputs.version }}" --notes-file packaging/RELEASE_NOTES.md
+          $v = "${{ steps.version.outputs.version }}"
+          $notes = "Build automatique $v ($($env:GITHUB_SHA.Substring(0, 7))).`n`n$env:COMMIT_MESSAGE`n`n" + (Get-Content -Raw packaging/RELEASE_NOTES.md)
+          Set-Content -Encoding utf8 notes.md $notes
+          gh release create "v$v" (Get-ChildItem release -File).FullName `
+            --target $env:GITHUB_SHA --title "lolbuilds $v" --notes-file notes.md --latest

@@ -24,7 +24,10 @@ const ROLE_SVG = {
   middle: '<path d="M2 11.2 11.2 2H14v2.8L4.8 14H2z" fill="currentColor"/><path d="M2 2h5L2 7zM14 14H9l5-5z" fill="currentColor" opacity=".35"/>',
   bottom: '<path d="M14 14H4.5l3-3H11V7.5l3-3z" fill="currentColor"/><path d="M2 2h5v5H2z" fill="currentColor" opacity=".35"/>',
   utility: '<path d="M8 2.2 10.6 5H5.4zM2.5 6h11l-2.2 3H9.2v5H6.8V9H4.7z" fill="currentColor"/>',
+  // ARAM (Abîme hurlant) : un flocon, une seule voie
+  aram: '<path d="M8 1.5v13M2.4 4.75l11.2 6.5M2.4 11.25l11.2-6.5M6.4 2.6 8 4.2l1.6-1.6M6.4 13.4 8 11.8l1.6 1.6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>',
 };
+const LIB_ROLES = [...ROLE_ORDER, "aram"];  // filtres de la bibliothèque
 const SHARD_ABBR = { adaptive: "FA", attackspeed: "VA", haste: "AC", movespeed: "VD", healthscaling: "PV+", health: "PV", tenacity: "TÉN", armor: "AR", magicres: "RM" };
 const FLASH = 4;
 
@@ -831,11 +834,12 @@ function renderLibrary() {
     .filter((r) => !libRole || r.role === libRole)
     .filter((r) => !q || (champ(r.championId)?.name || r.champion).toLowerCase().includes(q))
     .sort((a, b) => (champ(a.championId)?.name || a.champion).localeCompare(champ(b.championId)?.name || b.champion, "fr"));
-  const today = new Date().toISOString().slice(0, 10);
+  const now = new Date();  // date locale (comme le serveur), pas UTC : sinon tout paraît périmé après minuit
+  const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
   $("#lib-sub").textContent = library.length
     ? `${library.length} builds · patch ${library[0].patch} · clique sur une ligne pour voir les propositions`
     : "Aucun build pour l'instant : ils s'ajoutent quand tu choisis un champion en champ select, ou télécharge-les tous dans Réglages.";
-  $("#lib-roles").innerHTML = ROLE_ORDER.map((r) => `<button type="button" class="chip" data-librole="${r}" aria-pressed="${libRole === r}" title="${ROLE_LABEL[r]}" aria-label="${ROLE_LABEL[r]}">${roleIcon(r)}</button>`).join("");
+  $("#lib-roles").innerHTML = LIB_ROLES.map((r) => `<button type="button" class="chip" data-librole="${r}" aria-pressed="${libRole === r}" title="${ROLE_LABEL[r]}" aria-label="${ROLE_LABEL[r]}">${roleIcon(r)}</button>`).join("");
   const header = `<div class="lib-row header"><span></span><span>Champion</span><span>Rôle</span><span>Winrate</span><span>Parties</span><span>Builds</span><span>Mis à jour</span></div>`;
   $("#lib-table").innerHTML = header + rows.map((r) => `
     <button type="button" class="lib-row" data-open="${r.championId}" data-role="${r.role}">

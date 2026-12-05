@@ -25,7 +25,7 @@ def github(tag: str = "v0.2.0", setup: bytes = SETUP, sums_hash: str | None = No
     def handler(request: httpx.Request) -> httpx.Response:
         if request.url.path.endswith("/releases/latest"):
             return httpx.Response(200, json={"tag_name": tag, "body": "Nouveautés", "assets": assets,
-                                             "html_url": "https://github.com/Miitos/lol-autobuilder/releases/tag/" + tag})
+                                             "html_url": "https://github.com/KrustyLeBot/lol-autobuilder/releases/tag/" + tag})
         if request.url.path == "/SHA256SUMS.txt":
             return httpx.Response(200, text=f"{digest}  lolbuilds-setup-0.2.0.exe\n{portable_digest}  lolbuilds-portable-0.2.0.exe\n")
         if request.url.path == "/portable.exe":
@@ -180,3 +180,44 @@ def test_failed_download_removes_partial_file(tmp_path):
     with pytest.raises(updater.UpdateError):
         updater.download_portable(info, tmp_path, http=client)
     assert not list(tmp_path.glob("*.download"))
+
+
+def test_swap_exe_with_a_still_locked_old_exe(tmp_path, monkeypatch):
+    """L'ancien exe de la mise à jour précédente tourne encore (verrouillé) : on prend un autre nom, sans échouer."""
+    current, new = tmp_path / "lolbuilds.exe", tmp_path / updater.DOWNLOAD_NAME
+    current.write_bytes(b"MZ ancien")
+    new.write_bytes(b"MZ nouveau")
+    locked = tmp_path / "lolbuilds.exe.old"
+    locked.write_bytes(b"MZ verrouille")
+    real_unlink = type(locked).unlink
+
+    def unlink(self, missing_ok=False):
+        if self == locked:
+            raise PermissionError("utilisé par un autre processus")
+        return real_unlink(self, missing_ok=missing_ok)
+
+    monkeypatch.setattr(type(locked), "unlink", unlink)
+    updater.swap_exe(current, new)
+    assert current.read_bytes() == b"MZ nouveau" and (tmp_path / "lolbuilds.exe.old-1").read_bytes() == b"MZ ancien"
+
+
+def test_cleanup_removes_old_exes_and_interrupted_download(tmp_path):
+    exe = tmp_path / "lolbuilds-portable-0.6.3.exe"
+    exe.write_bytes(b"MZ")
+    for name in (exe.name + ".old", exe.name + ".old-2", updater.DOWNLOAD_NAME):
+        (tmp_path / name).write_bytes(b"x")
+    (tmp_path / "autre.exe.old").write_bytes(b"x")  # pas à nous
+    assert updater.cleanup_files(exe) is True
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["autre.exe.old", exe.name]
+
+
+def test_portable_update_is_downloaded_next_to_the_exe(tmp_path, monkeypatch):
+    """Jamais dans %TEMP% : l'appli peut être sur un autre disque, où le renommage final échouerait."""
+    exe = tmp_path / "jeux" / "lolbuilds.exe"
+    exe.parent.mkdir()
+    monkeypatch.setattr(updater.sys, "executable", str(exe))
+    assert updater.portable_download_dir() == exe.parent.resolve()
+
+
+def test_releases_come_from_this_fork():
+    assert updater.REPO == "KrustyLeBot/lol-autobuilder" or "LOLBUILDS_REPO" in __import__("os").environ

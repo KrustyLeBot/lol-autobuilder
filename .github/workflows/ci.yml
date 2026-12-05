@@ -1,8 +1,7 @@
 name: Tests
 
+# Les pushes sur main sont testés par release.yml (tests, exe, puis release) ; ici, les pull requests.
 on:
-  push:
-    branches: [main]
   pull_request:
 
 jobs:

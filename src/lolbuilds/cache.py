@@ -9,7 +9,7 @@ import threading
 from datetime import date
 from pathlib import Path
 
-from . import ROLES
+from . import ARAM, ROLES
 from .models import Build
 
 log = logging.getLogger(__name__)
@@ -59,8 +59,8 @@ class BuildCache:
         return path
 
     def build_paths(self) -> list[Path]:
-        """Fichiers de build uniquement (`{Champion}_{role}.json`), pas ui_static.json & co."""
-        return sorted(p for p in self.root.glob("*_*.json") if p.stem.rsplit("_", 1)[1] in ROLES)
+        """Fichiers de build uniquement (`{Champion}_{role}.json`, ARAM compris), pas ui_static.json & co."""
+        return sorted(p for p in self.root.glob("*_*.json") if p.stem.rsplit("_", 1)[1] in (*ROLES, ARAM))
 
     def all_builds(self) -> list[Build]:
         return [b for p in self.build_paths() if (b := self._load_path(p))]

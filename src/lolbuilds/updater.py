@@ -12,6 +12,7 @@ L'installation depuis les sources ouvre simplement la page de la release.
 
 from __future__ import annotations
 
+import glob
 import hashlib
 import logging
 import os
@@ -27,11 +28,12 @@ from . import __version__
 
 log = logging.getLogger(__name__)
 
-REPO = "Miitos/lol-autobuilder"
+REPO = os.environ.get("LOLBUILDS_REPO", "KrustyLeBot/lol-autobuilder")  # releases publiées par la CI à chaque push sur main
 LATEST = f"https://api.github.com/repos/{REPO}/releases/latest"
 INSTALLER = re.compile(r"^lolbuilds-setup-.+\.exe$")
 PORTABLE = re.compile(r"^lolbuilds-portable-.+\.exe$")
 SUMS = "SHA256SUMS.txt"
+DOWNLOAD_NAME = "lolbuilds-update.exe.download"  # nouvel exe portable, téléchargé à côté de l'exe en cours
 
 
 class UpdateError(Exception):
@@ -151,7 +153,7 @@ def download_installer(info: dict[str, Any], dest: Path, http: httpx.Client | No
 def download_portable(info: dict[str, Any], dest: Path, http: httpx.Client | None = None) -> Path:
     """Télécharge l'exe portable de la release, vérifié. `dest` doit être sur le même disque que l'exe en cours
     (échanger des fichiers entre deux disques échoue sous Windows)."""
-    path = _download(info.get("portable"), info.get("sums"), dest, "exe portable", http, name="lolbuilds-update.exe.download")
+    path = _download(info.get("portable"), info.get("sums"), dest, "exe portable", http, name=DOWNLOAD_NAME)
     with path.open("rb") as f:
         is_exe = f.read(2) == b"MZ"
     if not is_exe:  # supprimé une fois fermé : Windows refuse de supprimer un fichier ouvert
@@ -160,10 +162,35 @@ def download_portable(info: dict[str, Any], dest: Path, http: httpx.Client | Non
     return path
 
 
-def swap_exe(current: Path, new: Path) -> None:
-    """Met `new` à la place de `current` (en cours d'exécution) : l'ancien devient `<exe>.old`."""
+def portable_download_dir() -> Path:
+    """Dossier où télécharger le nouvel exe portable : celui de l'exe en cours, jamais %TEMP%.
+
+    Windows ne sait pas renommer un fichier d'un disque à l'autre : si l'appli est sur D: et le fichier temporaire
+    sur C:, l'échange échouerait. À côté de l'exe, `os.replace` reste un simple renommage sur le même disque."""
+    return Path(sys.executable).resolve().parent
+
+
+def _old_name(current: Path) -> Path:
+    """`<exe>.old`, ou `<exe>.old-N` si un ancien exe encore verrouillé (processus pas encore fermé) occupe la place."""
     old = current.with_name(current.name + ".old")
-    old.unlink(missing_ok=True)
+    try:
+        old.unlink(missing_ok=True)
+        return old
+    except OSError:
+        n = 1
+        while current.with_name(f"{current.name}.old-{n}").exists():
+            n += 1
+        return current.with_name(f"{current.name}.old-{n}")
+
+
+def swap_exe(current: Path, new: Path) -> None:
+    """Met `new` à la place de `current` (en cours d'exécution) : l'ancien devient `<exe>.old`.
+
+    Windows interdit d'écraser un exe qui tourne mais accepte de le renommer (sur le même disque : `new` doit
+    être dans le même dossier, voir `portable_download_dir`)."""
+    if os.path.splitdrive(os.path.abspath(new))[0].lower() != os.path.splitdrive(os.path.abspath(current))[0].lower():
+        raise UpdateError("le nouvel exe doit être téléchargé sur le même disque que l'ancien")
+    old = _old_name(current)
     os.replace(current, old)
     try:
         os.replace(new, current)
@@ -190,14 +217,20 @@ def cleanup_previous() -> bool:
     secondes : l'appelant réessaie tant que ça renvoie False."""
     if not portable():
         return True
-    old = Path(sys.executable).with_name(Path(sys.executable).name + ".old")
-    if not old.exists():
-        return True
-    try:
-        old.unlink()
-        return True
-    except OSError:
-        return False
+    return cleanup_files(Path(sys.executable))
+
+
+def cleanup_files(exe: Path) -> bool:
+    """Supprime `<exe>.old`, `<exe>.old-N` et un téléchargement interrompu ; True quand il n'en reste plus."""
+    leftovers = [*exe.parent.glob(f"{glob.escape(exe.name)}.old*"), exe.parent / DOWNLOAD_NAME]
+    done = True
+    for path in leftovers:
+        try:
+            path.unlink(missing_ok=True)
+        except OSError:
+            done = False
+    return done
+
 
 
 def launch_installer(path: Path) -> None:

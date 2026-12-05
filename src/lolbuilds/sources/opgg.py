@@ -15,6 +15,8 @@ Les réponses ne sont pas du JSON mais un format compact :
 from __future__ import annotations
 
 import ast
+import copy
+import dataclasses
 import functools
 import json
 import logging
@@ -32,7 +34,7 @@ from ..aggregation import CONSUMABLES
 from ..config import OpggSettings
 from ..ddragon import ChampionCatalog, ItemCatalog, StaticData
 from ..models import Build, Target
-from .base import BuildSource, BuildSourceError, InsufficientDataError
+from .base import BuildSource, BuildSourceError, InsufficientDataError, SourceUnavailableError
 
 log = logging.getLogger(__name__)
 
@@ -77,7 +79,7 @@ def parse_toon(text: str) -> Any:
         elif line.strip():
             body.append(line)
     try:
-        tree = ast.parse("\n".join(body), mode="eval").body
+        tree = ast.parse(_expression("\n".join(body)), mode="eval").body
     except SyntaxError as exc:
         raise BuildSourceError(f"réponse OP.GG illisible : {text[:200]!r}") from exc
 
@@ -98,6 +100,32 @@ def parse_toon(text: str) -> Any:
         raise BuildSourceError(f"réponse OP.GG inattendue : {ast.dump(node)[:120]}")
 
     return conv(tree)
+
+
+def _expression(text: str) -> str:
+    """Le premier appel complet `Nom(...)` du texte, sans ce qui le suit.
+
+    OP.GG ajoute depuis peu un lien à la fin de ses réponses (« …)))OP.GG page: https://… »), collé à la
+    parenthèse fermante : sans cette coupe, plus aucune réponse n'était lisible (builds, ARAM, matchups)."""
+    depth, quote, escaped, started = 0, "", False, False
+    for i, ch in enumerate(text):
+        if quote:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == quote:
+                quote = ""
+        elif ch in "\"'":
+            quote = ch
+        elif ch in "([{":
+            depth += 1
+            started = True
+        elif ch in ")]}":
+            depth -= 1
+            if started and depth == 0:
+                return text[: i + 1]
+    return text
 
 
 def opgg_name(display_name: str) -> str:
@@ -134,12 +162,14 @@ class OpggClient:
                 if result.get("isError"):
                     raise BuildSourceError(f"{tool} : {text[:200]}")
                 try:
-                    return json.loads(text) if text.lstrip().startswith("{") else parse_toon(text)
+                    body = text.lstrip()
+                    # raw_decode : le lien « OP.GG page: … » qui suit le JSON est ignoré
+                    return json.JSONDecoder().raw_decode(body)[0] if body.startswith("{") else parse_toon(text)
                 except (ValueError, TypeError, RecursionError, MemoryError) as exc:  # corps illisible
                     raise BuildSourceError(f"{tool} : réponse OP.GG illisible ({exc})") from exc
             except _Retry as exc:
                 if attempt == retries:
-                    raise BuildSourceError(f"OP.GG indisponible : {exc}") from exc
+                    raise SourceUnavailableError(f"OP.GG indisponible : {exc}") from exc
                 self.session_id = None if exc.reset_session else self.session_id
                 wait = 2 ** attempt * 2
                 log.warning("OP.GG : %s, nouvel essai dans %d s", exc, wait)
@@ -346,6 +376,21 @@ def build_from_analysis(analysis: Any, *, champion: str, champion_id: int, role:
     return build
 
 
+def aram_from_classic(build: Build) -> Build:
+    """Build classé (une lane de la Faille) proposé en ARAM, quand OP.GG n'a pas de stats d'ARAM pour le champion :
+    même contenu, pseudo-rôle ARAM et item set pour l'Abîme hurlant (sinon il n'apparaît pas dans la boutique)."""
+    lane = ROLE_LABELS.get(build.role, build.role)
+    label = f"{build.champion} {ROLE_LABELS[ARAM]}"
+    tag = f"Build classé {lane} (pas de stats ARAM)"
+    flat = {"primaryStyle": build.primaryStyle, "subStyle": build.subStyle, "perks": build.perks, "spells": build.spells,
+            "blocks": build.itemSet.get("blocks", []), "games": build.sample_size, "winrate": build.winrate,
+            "pick_rate": 1, "details": build.details}  # ancien cache sans propositions
+    variants = [{**copy.deepcopy(v), "tags": [tag]} for v in (build.variants or [flat])]
+    item_set = {**copy.deepcopy(build.itemSet), "title": f"{AUTO_PREFIX} {label} {build.patch}", "associatedMaps": [ARAM_MAP]}
+    return dataclasses.replace(build, role=ARAM, name=label, itemSet=item_set, variants=variants,
+                               source=f"{build.source}-{build.role}", fetched_at=build.fetched_at)
+
+
 MATCHUP_MIN_PICK = 0.05
 MATCHUP_MIN_GAMES = 50
 
@@ -533,6 +578,20 @@ class OpggSource(BuildSource):
                                    patch=self.static.patch)
 
     def _fetch_aram(self, champion: str) -> Build:
+        """Build ARAM ; si OP.GG n'a pas de stats d'ARAM pour ce champion, son build classé le plus joué (rôle
+        principal), adapté à l'Abîme hurlant. OP.GG injoignable : l'erreur remonte (l'ancien cache est gardé)."""
+        try:
+            return self._fetch_aram_stats(champion)
+        except SourceUnavailableError:
+            raise
+        except BuildSourceError as exc:
+            role = self.main_role(champion)
+            if not role:
+                raise
+            log.info("OP.GG : pas de build ARAM pour %s (%s), build classé %s utilisé", champion, exc, role)
+            return aram_from_classic(self.fetch_build(champion, role))
+
+    def _fetch_aram_stats(self, champion: str) -> Build:
         """Build issu des stats d'ARAM d'OP.GG (une seule requête ; la lane demandée est ignorée par OP.GG)."""
         try:
             champion_id = self.static.champions.key_of(champion)

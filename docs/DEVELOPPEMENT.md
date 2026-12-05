@@ -23,7 +23,7 @@ src/lolbuilds/
     demo.py                  mode démo
     ui/                      HTML/CSS/JS, polices embarquées
 packaging/                   exe en dossier + exe portable seul (PyInstaller), installateur (Inno Setup), icône, notes de version
-.github/workflows/           tests à chaque push, build + release sur un tag vX.Y.Z
+.github/workflows/           build + release vX.Y.N à chaque push sur main, tests sur les pull requests
 install_task.ps1             tâches planifiées (installation depuis les sources)
 ```
 
@@ -107,15 +107,7 @@ L'exe en dossier est dans `dist\lolbuilds\lolbuilds.exe` (dossier complet, ~45 M
 
 ## Publier une version
 
-1. Mettre à jour `version` dans `pyproject.toml` et `__version__` dans `src/lolbuilds/__init__.py`, puis `packaging/RELEASE_NOTES.md`.
-2. Commit, puis tag :
-   ```bash
-   git tag v0.2.0
-   ```
-   ```bash
-   git push origin main v0.2.0
-   ```
-3. La CI (`.github/workflows/release.yml`) vérifie que le tag correspond à la version, lance les tests, construit l'exe, l'installateur, l'exe portable (et vérifie qu'ils démarrent) et les empreintes SHA-256, puis publie la release GitHub. Lancée à la main (onglet Actions), elle construit seulement et dépose les fichiers en artefacts.
+Il suffit de pousser sur `main` : `.github/workflows/release.yml` calcule la version `X.Y.N` (`X.Y` de `pyproject.toml`, `N` = numéro du run, toujours croissant), l'écrit dans `pyproject.toml` et `__init__.py` (`packaging/set_version.py`), lance les tests, construit l'exe en dossier, l'exe portable (et vérifie qu'ils démarrent), l'installateur et `SHA256SUMS.txt`, puis publie la release `vX.Y.N` (marquée « latest »). Pour changer de série (0.7…), on modifie `X.Y` dans `pyproject.toml` et `__init__.py` (le dernier nombre y reste à 0). Les pull requests passent seulement les tests (`ci.yml`).
 
 ## Limites connues
 
@@ -126,7 +118,7 @@ L'exe en dossier est dans `dist\lolbuilds\lolbuilds.exe` (dossier complet, ~45 M
 
 ## Mise à jour automatique
 
-`updater.py` choisit le mode d'après l'exe en cours : **installé** (`unins000.exe` à côté) → l'installateur de la release est lancé en silencieux ; **portable** (exe seul) → le nouvel exe est téléchargé dans le même dossier, vérifié (SHA-256 de `SHA256SUMS.txt`), puis échangé avec l'exe en cours (Windows interdit de l'écraser mais accepte de le renommer : l'ancien devient `lolbuilds-portable-….exe.old`, supprimé au démarrage suivant) et relancé avec `--after-update`, qui attend que l'ancien processus libère le port. Depuis les sources : pas de mise à jour automatique. Les assets de la release sont reconnus par leur nom (`lolbuilds-setup-*.exe`, `lolbuilds-portable-*.exe`, `SHA256SUMS.txt`).
+Les releases sont lues sur `KrustyLeBot/lol-autobuilder` (`updater.REPO`, surchargeable par la variable `LOLBUILDS_REPO`). `updater.py` choisit le mode d'après l'exe en cours : **installé** (`unins000.exe` à côté) → l'installateur de la release est lancé en silencieux ; **portable** (exe seul) → le nouvel exe est téléchargé dans le même dossier, vérifié (SHA-256 de `SHA256SUMS.txt`), puis échangé avec l'exe en cours (Windows interdit de l'écraser mais accepte de le renommer : l'ancien devient `lolbuilds-portable-….exe.old`, ou `.old-N` si celui de la mise à jour précédente est encore verrouillé, supprimé au démarrage suivant avec un éventuel téléchargement interrompu). Le fichier est toujours téléchargé **dans le dossier de l'exe**, jamais dans `%TEMP%` : Windows ne sait pas renommer d'un disque à l'autre (appli sur D:, temp sur C:) et relancé avec `--after-update`, qui attend que l'ancien processus libère le port. Depuis les sources : pas de mise à jour automatique. Les assets de la release sont reconnus par leur nom (`lolbuilds-setup-*.exe`, `lolbuilds-portable-*.exe`, `SHA256SUMS.txt`).
 
 ## Tout télécharger, plein écran et épingle
 
@@ -135,7 +127,10 @@ L'exe en dossier est dans `dist\lolbuilds\lolbuilds.exe` (dossier complet, ~45 M
 
 ## ARAM et build « atypique »
 
-- OP.GG a des stats d'ARAM à part : `lol_get_champion_analysis` avec `game_mode = "aram"` (la lane est ignorée ; l'outil exige quand même un `position`, on envoie `mid`). `OpggSource._fetch_aram` en fait un `Build` de pseudo-rôle `ARAM` (`aram` dans `__init__.py`, hors de `ROLES` : ce n'est pas une lane), enregistré dans `{Champion}_aram.json`, avec un item set pour la carte 12 (Abîme hurlant, sans quoi il n'apparaît pas dans la boutique d'ARAM). Les builds ARAM ne sont pas dans la bibliothèque ni dans `builds_for_champion` (ils ne doivent jamais servir de « build du rôle »).
+- OP.GG a des stats d'ARAM à part : `lol_get_champion_analysis` avec `game_mode = "aram"` (la lane est ignorée ; l'outil exige quand même un `position`, on envoie `mid`). `OpggSource._fetch_aram` en fait un `Build` de pseudo-rôle `ARAM` (`aram` dans `__init__.py`, hors de `ROLES` : ce n'est pas une lane), enregistré dans `{Champion}_aram.json`, avec un item set pour la carte 12 (Abîme hurlant, sans quoi il n'apparaît pas dans la boutique d'ARAM). Les builds ARAM ne sont pas dans `builds_for_champion` (ils ne doivent jamais servir de « build du rôle »).
+- **Pas de stats d'ARAM** (champion peu joué en ARAM, réponse vide) : `OpggSource._fetch_aram` se rabat sur le build classé du rôle principal du champion (`aram_from_classic` : pseudo-rôle ARAM, item set carte 12, étiquette « Build classé … (pas de stats ARAM) », `source = "opgg-<rôle>"`). Ce repli n'a pas lieu si OP.GG est injoignable (`SourceUnavailableError`) : l'ancien cache est gardé. En champ select ARAM, tant qu'aucun build ARAM n'est en cache, le build classé le plus joué du cache est affiché en attendant OP.GG. Un build de repli n'est jamais proposé en « Atypique ».
+- **Bibliothèque** : les builds ARAM sont listés dans **Builds** avec leur propre filtre (`BuildCache.build_paths` les inclut, `builds_for_champion` non).
+- **Réponses OP.GG** : le serveur MCP ajoute un lien « OP.GG page: … » collé à la fin de ses réponses ; `parse_toon` ne garde que le premier appel complet (`_expression`) et le JSON est lu avec `raw_decode`.
 - **Détection** : carte de la file (`/lol-gameflow/v1/session`, `map.id` 12 = Abîme hurlant), lue au début du champ select → `champSelect.mode = "aram"`. Si la carte est illisible, `benchEnabled` (banc de remplaçants) sert de secours ; l'ARURF active aussi le banc, mais sur la Faille. En ARAM, `Controller._live_refresh_aram` charge le build du jour (cache d'une journée comme les autres) ; pas de lane, d'adversaire, de bans, de bons picks ni de Disco pick.
 - **En partie** : les joueurs viennent de la Live Client Data API dès `GameStart`. Pendant l'écran de chargement, elle répond 404 avec un JSON d'erreur : `players.live_players` vérifie le statut et les types, puis réessaie. En ARAM (pas de postes), les joueurs sont affichés face à face dans l'ordre de la partie, sans l'indication « peu joué » (champion tiré au sort).
 - **Atypique** (préférence `atypical` de l'UI, désactivée par défaut ; sans elle, aucune requête ARAM hors ARAM) : hors ARAM, `Controller._atypical` garde la première proposition du build ARAM du champion, étiquetée « Atypique : build ARAM », ajoutée **en dernier** dans les propositions (jamais appliquée par défaut, hors des préférences mémorisées) et ignorée si elle a la même keystone, le même arbre secondaire et les mêmes items core qu'une proposition existante.

@@ -33,6 +33,7 @@ from ..ddragon import ChampionCatalog, load_champion_catalog
 from ..live import LiveBuilds
 from ..realms import ensure_realm_assets
 from ..models import Build
+from ..sources.opgg import aram_from_classic
 from .lcu import LcuConnection, wait_for_client
 
 log = logging.getLogger(__name__)
@@ -379,6 +380,9 @@ class Controller:
         aram = self._aram_mode()
         if champ and aram:
             build, role = self.cache.load(champ, ARAM), ARAM  # pas de lane en ARAM : un seul build
+            if not build:  # pas encore de build ARAM : son build classé le plus joué en attendant OP.GG
+                classic = self.cache.builds_for_champion(champ)
+                build = aram_from_classic(classic[0]) if classic else None
         elif champ:
             build = self.cache.load(champ, role) if role else find_build(self.cache, champ, position)
         cached_roles = {b.role for b in self.cache.builds_for_champion(champ)} if champ and not aram else set()
@@ -909,8 +913,8 @@ class Controller:
                 setup = await asyncio.to_thread(updater.download_installer, dict(upd), dest)
                 await asyncio.to_thread(updater.launch_installer, setup)
             else:
-                exe = Path(sys.executable)
-                new = await asyncio.to_thread(updater.download_portable, dict(upd), exe.parent)
+                exe = Path(sys.executable).resolve()
+                new = await asyncio.to_thread(updater.download_portable, dict(upd), updater.portable_download_dir())
                 await asyncio.to_thread(updater.swap_exe, exe, new)
                 await asyncio.to_thread(updater.relaunch, exe)
         except (updater.UpdateError, OSError) as exc:
@@ -1131,6 +1135,8 @@ class Controller:
                 aram = None
             if not still(role):
                 return
+            if aram and aram.source.startswith("opgg-"):
+                aram = None  # pas de stats d'ARAM : c'est un build classé, rien d'« atypique » à proposer
             if aram and aram.variants:
                 atypical = {**aram.variants[0], "tags": ["Atypique : build ARAM"]}
                 if not self._atypical or self._atypical[0] != champ or self._atypical[1] != atypical:

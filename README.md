@@ -13,7 +13,7 @@ Une alternative légère à Blitz ou Porofessor, centrée sur une seule chose : 
 - **Alerte quand c'est ton tour** : la fenêtre repasse devant et un son est joué au moment de bannir ou de choisir.
 - **Les joueurs de la partie** : une fois la partie chargée, le rang, le winrate de la saison et les résultats de chaque joueur (ton équipe et l'équipe adverse) sur son champion (OP.GG), avec des indications : série de victoires, main du champion, peu d'expérience dessus…
 - **Ton vis-à-vis** : ses dernières parties (victoires, KDA, combien sur son champion) et la lecture du duel par OP.GG (avantage en lane, en solo kills, conseil). Le build de ton champion reste affiché pendant la partie.
-- **ARAM** : en ARAM, lolbuilds applique un build issu des **statistiques d'ARAM** d'OP.GG (runes, sorts, items, item set pour l'Abîme hurlant), et plus celui d'une lane de la faille.
+- **ARAM** : en ARAM, lolbuilds affiche dès le champ select et applique un build issu des **statistiques d'ARAM** d'OP.GG (runes, sorts, items, item set pour l'Abîme hurlant). Si OP.GG n'a pas de stats d'ARAM pour ton champion, c'est son build classé le plus joué (rôle principal) qui est utilisé, avec l'étiquette « Build classé … (pas de stats ARAM) ». Les builds ARAM ont leur propre onglet dans **Builds** et sont inclus dans « Tout télécharger ».
 - **Build atypique** (à activer dans les Réglages) : dans les autres modes, le build ARAM du champion est proposé en dernier, avec l'étiquette « Atypique : build ARAM » (jamais appliqué par défaut). Il est ignoré s'il ressemble déjà à une proposition.
 - **Disco pick** (à activer dans les Réglages) : pendant ton tour de pick, un bouton lance une roulette eurobeat (musique, lumières, compte-tours) qui tire au sort un champion que tu possèdes dans ta lane, son build et tes sorts, puis le verrouille dès l'arrêt de la roulette (on assume !). Rien n'apparaît dans League avant la fin de la roulette, qui accélère s'il reste moins de 5 secondes pour choisir. Pas de Disco pick en ARAM. Musique livrée : « 夢の向こうへ » (créée avec Suno par progressivesubtleties471). Pour mettre ton propre morceau, pose un fichier `disco-music.mp3` dans le dossier `%USERPROFILE%\.lolbuilds`.
 - **Thèmes** aux couleurs de Runeterra : Hextech, Noxus, Piltover et Ionia.
@@ -22,7 +22,7 @@ Les statistiques viennent d'OP.GG (parties classées Émeraude et plus).
 
 ## Installation
 
-1. Va sur la page des **[téléchargements](https://github.com/Miitos/lol-autobuilder/releases/latest)**.
+1. Va sur la page des **[téléchargements](https://github.com/KrustyLeBot/lol-autobuilder/releases/latest)**.
 2. Télécharge **`lolbuilds-setup-….exe`** (dans la partie *Assets*).
 3. Ouvre le fichier et suis l'installation. Aucun droit administrateur n'est demandé.
 
@@ -71,7 +71,7 @@ Au démarrage, lolbuilds regarde s'il existe une nouvelle version. Si c'est le c
 
 La version portable se met à jour de la même façon : le nouvel exe est téléchargé à côté de l'ancien, vérifié, puis remplace l'ancien (le dossier où il se trouve doit donc être modifiable). Seule une installation depuis les sources ouvre la page de téléchargement.
 
-> Tu as la 0.1.0 ou le zip portable de la 0.2.1 ? Ils n'ont pas ce bouton (le zip ne démarrait pas toujours) : installe la dernière version une fois depuis la [page des téléchargements](https://github.com/Miitos/lol-autobuilder/releases/latest), les suivantes arriveront toutes seules.
+> Tu viens de la version d'origine (0.5.x ou avant) ? Elle cherche ses mises à jour sur un autre dépôt : installe la dernière version une fois depuis la [page des téléchargements](https://github.com/KrustyLeBot/lol-autobuilder/releases/latest), les suivantes arriveront toutes seules.
 
 ## Questions fréquentes
 
@@ -97,7 +97,7 @@ L'application tourne déjà : cherche sa fenêtre dans la barre des tâches.
 Builds en cache, réglages et journaux sont dans `%USERPROFILE%\.lolbuilds`. Les journaux (`logs\app.log`) aident à signaler un problème.
 
 **Un problème ou une idée ?**
-Ouvre un ticket dans l'onglet **[Issues](https://github.com/Miitos/lol-autobuilder/issues)** en joignant `logs\app.log` si possible.
+Ouvre un ticket dans l'onglet **[Issues](https://github.com/KrustyLeBot/lol-autobuilder/issues)** en joignant `logs\app.log` si possible.
 
 ## Désinstaller
 

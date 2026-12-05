@@ -563,7 +563,8 @@ def test_aram_build_is_not_a_lane_build(tmp_path):
     cache.save(make_build())
     cache.save(make_build(role="aram", name="Ahri ARAM"))
     assert [b.role for b in cache.builds_for_champion("Ahri")] == ["middle"]
-    assert [p.name for p in cache.build_paths()] == ["Ahri_middle.json"]
+    # …mais il est bien dans la bibliothèque (onglet ARAM des builds)
+    assert [p.name for p in cache.build_paths()] == ["Ahri_aram.json", "Ahri_middle.json"]
 
 
 def test_library_peek_never_touches_the_champ_select(ctrl):
@@ -1043,3 +1044,14 @@ def test_atypical_proposal_is_off_by_default(ctrl):
     tags = [v["tags"][0] for v in ctrl.state["current"]["build"]["variants"]]
     assert not any(t.startswith("Atypique") for t in tags)
     assert "build Ahri aram" not in ctrl.live.source.calls  # aucune requête ARAM en plus
+
+
+def test_aram_shows_the_ranked_build_while_opgg_is_unreachable(ctrl):
+    """Pas de build ARAM en cache et OP.GG muet : le build classé le plus joué s'affiche dès le champ select."""
+    ctrl.cache.save(make_build())  # Ahri mid, d'un autre jour
+    ctrl.live.source.fail = True
+    run(ctrl, aram_session())
+    cur = ctrl.state["current"]
+    assert cur["mode"] == "aram" and cur["build"] and cur["build"]["role"] == "aram"
+    assert cur["build"]["itemSet"]["associatedMaps"] == [12]
+    assert cur["build"]["variants"][0]["tags"][0].startswith("Build classé Mid")

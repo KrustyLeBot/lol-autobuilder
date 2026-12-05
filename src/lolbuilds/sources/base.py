@@ -18,6 +18,10 @@ class BuildSourceError(Exception):
     """Erreur générique d'une source : le prefetch garde l'ancien cache."""
 
 
+class SourceUnavailableError(BuildSourceError):
+    """Source injoignable (réseau, HTTP 5xx, limite de requêtes) : rien à conclure sur les données elles-mêmes."""
+
+
 class InsufficientDataError(BuildSourceError):
     """Pas assez de données pour produire un build fiable (champion de niche, début de patch...)."""
 
