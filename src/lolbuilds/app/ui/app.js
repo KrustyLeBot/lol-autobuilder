@@ -563,9 +563,10 @@ function detailHtml(b, v, cs) {
     <div class="detail detail-2"><div class="panel">${spellsHtml(b, v, cs)}</div>${skills.length ? `<div class="panel">${skillsHtml(skills, v.details?.skillsShared)}</div>` : ""}</div>`;
 }
 
+// Same number of points: the skill maxed first comes first.
 function skillsHtml(order, shared = false) {
-  const main = ["Q", "W", "E"].map((k) => [k, order.filter((s) => s === k).length])
-    .sort((a, b) => b[1] - a[1]).map(([k]) => k).join(" › ");
+  const main = ["Q", "W", "E"].map((k) => [k, order.filter((s) => s === k).length, order.lastIndexOf(k)])
+    .sort((a, b) => b[1] - a[1] || a[2] - b[2]).map(([k]) => k).join(" › ");
   const rows = ["Q", "W", "E", "R"].map((k) => `<span class="sk-key">${k}</span>` + order.slice(0, 18)
     .map((s, i) => `<span class="sk${s === k ? (k === "R" ? " on r" : " on") : ""}">${s === k ? i + 1 : ""}</span>`).join("")).join("");
   return `<h3>Compétences <span class="h3-note">${main}${shared ? " · ordre le plus joué, tous styles confondus" : ""}</span></h3>
