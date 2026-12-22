@@ -334,10 +334,10 @@ function renderLive() {
     const noBuild = cur && !b ? `<p class="side-msg${cur.fetching ? " loading" : ""}">${cur.fetching ? "Récupération du build sur OP.GG…" : "Pas de build OP.GG pour ce champion dans ce rôle."}</p>` : "";
     let side, main;
     if (!cs && team) {
-      // In game: every build stays listed on the left with the details of the chosen one; the 10 players on the right.
+      // In game: every build stays listed on the left; the chosen one is detailed on the right, above the 10 players.
       const v = variants[sel];
-      side = b ? (v ? variantListHtml(variants, sel, cs, enter) + gameBuildHtml(b, v, state.applied, sel) : "") : noBuild;
-      main = lanesHtml(team);
+      side = b ? (v ? variantListHtml(variants, sel, cs, enter) : "") : noBuild;
+      main = (v ? gameBuildHtml(b, v, state.applied, sel) : "") + lanesHtml(team);
     } else {
       side = !cur ? sideHintHtml(cs) : b ? (variants.length ? variantListHtml(variants, sel, cs, enter) : "") : noBuild;
       main = (cs ? draftHtml(cs, cur, appliedStepsHtml(cur)) + banHtml(state.banSuggestions) : "")
@@ -497,18 +497,33 @@ function variantListHtml(variants, sel, cs, enter) {
     <div class="vrows${enter ? " enter" : ""}">${rows}</div>`;
 }
 
-/** In game: the build chosen in the list (runes, items, spells, skills). Nothing is sent to the game any more. */
+/** In game: the build chosen in the list, first thing of the main column. Nothing is sent to the game any more.
+    Items lead, in buying order: they are what can still be followed once the game has started. */
 function gameBuildHtml(b, v, applied, sel) {
   const isApplied = applied?.variant === sel;
-  const note = !applied || isApplied ? "" : `<p class="gb-note">Affiché ici seulement : tes runes et tes sorts restent ceux du build appliqué, suis les items à la main.</p>`;
   const skills = v.details?.skills || b.details?.skills || [];
   const sp = orient(v.spells, state.settings.flashKey);
-  // Items first: they are what can still be followed once the game has started.
-  return `<div class="panel game-build">
-      <div class="gb-head"><h3>${isApplied ? "Build appliqué" : esc(variantName(v))}</h3><span class="gb-spells">${sp.map((s) => img("spell", s, "icon", tipAttr("spell", s))).join("")}</span></div>
-      ${note}${itemsHtml(v).replace("<h3>Items</h3>", "")}</div>
-    ${skills.length ? `<div class="panel game-build">${skillsHtml(skills, v.details?.skillsShared)}</div>` : ""}
-    <div class="panel game-build">${runesHtml(v)}</div>`;
+  const byKey = (key) => v.blocks.find((x) => x.key === key)?.items || [];
+  const card = (it, step) => `<span class="gb-item${step ? " core" : ""}" ${tipAttr("item", it.id)}><span class="item">${img("item", it.id)}
+      ${step ? `<span class="step">${step}</span>` : ""}${it.count > 1 ? `<span class="count">${it.count}</span>` : ""}</span>
+      <span class="gb-name">${esc(item(it.id)?.name || "")}</span></span>`;
+  const group = (label, key, cls = "") => {
+    const items = byKey(key);
+    return items.length ? `<div class="gb-group ${cls}"><h4>${label}</h4><div class="gb-items">${items.map((it, k) => card(it, key === "core" ? k + 1 : 0)).join("")}</div></div>` : "";
+  };
+  const path = group("Départ", "starter") + group("Core", "core", "main") + group("Bottes", "boots");
+  const more = group("Situationnel", "situational") + group("Suggérés", "suggested") + group("Consommables", "consumables");
+  // Builds cached by old versions have no block keys: plain list.
+  const items = byKey("core").length ? `<div class="gb-path">${path}</div>${more ? `<div class="gb-more">${more}</div>` : ""}` : itemsHtml(v);
+  const note = applied && !isApplied ? `<p class="gb-note">Affiché ici seulement : tes runes et tes sorts restent ceux du build appliqué, suis les items à la main.</p>` : "";
+  return `<section class="panel game-build">
+      <header class="gb-head">${img("perk", v.perks[0], "keystone", tipAttr("perk", v.perks[0]))}
+        <div class="gb-title"><h2>${esc(variantName(v))}</h2><span class="gb-sub num"><b class="${wrClass(v.winrate)}">${pct(v.winrate)}</b> de winrate · ${int(v.games)} parties</span></div>
+        ${isApplied ? '<span class="tag good">Build appliqué</span>' : ""}
+        <span class="gb-spells">${sp.map((s) => img("spell", s, "icon", tipAttr("spell", s))).join("")}</span></header>
+      ${note}${items}
+      <div class="gb-foot"><div>${runesHtml(v)}</div>${skills.length ? `<div>${skillsHtml(skills, v.details?.skillsShared)}</div>` : ""}</div>
+    </section>`;
 }
 
 /** En jeu : une ligne par poste, mon joueur à gauche et son adversaire en face ; ma lane est détaillée dessous. */

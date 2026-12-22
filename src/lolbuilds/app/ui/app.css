@@ -871,21 +871,32 @@ input[type="range"] { width: 160px; accent-color: var(--gold); }
 .live .skills { gap: 2px; }
 .live .sk, .live .sk-key { height: 16px; line-height: 16px; }
 
-/* En jeu : build en résumé à gauche */
-.game-build { padding: 10px 12px; }
-.game-build .gb-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
-.game-build .gb-head h3 { margin: 0; }
-.gb-note { margin: 0 0 10px; font-size: 12px; line-height: 1.4; color: var(--text-dim); }
-.gb-spells { display: flex; gap: 4px; }
-.gb-spells .icon { width: 22px; height: 22px; }
-.game-build .rune { grid-template-columns: 20px minmax(0, 1fr); }
-.game-build .rune img { width: 20px; height: 20px; }
-.game-build .rune.key { grid-template-columns: 26px minmax(0, 1fr); }
-.game-build .rune.key img { width: 26px; height: 26px; }
-.game-build .rune-name { font-size: 11.5px; }
-.game-build .rune.key .rune-name { font-size: 13px; }
-.game-build .block-items .icon { width: 26px; height: 26px; }
-.game-build h3 { margin-bottom: 8px; }
+/* En jeu : build choisi en grand, au-dessus des joueurs */
+.live .game-build { display: grid; gap: 16px; padding: 16px 18px; }
+.gb-head { display: flex; align-items: center; gap: 12px; }
+.gb-head .keystone { width: 46px; height: 46px; }
+.gb-title { display: grid; gap: 5px; margin-right: auto; min-width: 0; }
+.gb-title h2 { margin: 0; font: 600 19px/1.1 var(--f-display); }
+.gb-sub { font-size: 12.5px; color: var(--text-dim); }
+.gb-spells { display: flex; gap: 5px; }
+.gb-spells .icon { width: 34px; height: 34px; }
+.gb-note { margin: -4px 0 0; font-size: 12.5px; line-height: 1.4; color: var(--text-dim); }
+.gb-path, .gb-more { display: flex; flex-wrap: wrap; gap: 14px 28px; }
+.gb-group h4 { margin: 0 0 8px; font: 600 11px/1 var(--f-display); letter-spacing: .14em; text-transform: uppercase; color: var(--text-dim); }
+.gb-group.main h4 { color: var(--gold-hi); }
+.gb-items { display: flex; flex-wrap: wrap; gap: 8px; }
+.gb-item { display: grid; gap: 5px; justify-items: start; align-content: start; width: 72px; }
+.gb-item .icon { width: 44px; height: 44px; }
+.gb-item.core { width: 88px; }
+.gb-item.core .icon { width: 60px; height: 60px; border-color: var(--gold-deep); }
+.gb-item .step { min-width: 18px; height: 18px; font-size: 11.5px; }
+.gb-name { font-size: 11px; line-height: 1.2; color: var(--text-dim); overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.gb-item.core .gb-name { font-size: 12px; color: var(--text); }
+.gb-more { padding-top: 14px; border-top: 1px solid var(--line-soft); }
+.gb-foot { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 24px; padding-top: 14px; border-top: 1px solid var(--line-soft); }
+.gb-foot > :only-child { grid-column: 1 / -1; }
+.live .gb-foot .sk, .live .gb-foot .sk-key { height: 20px; line-height: 20px; }
 
 /* En jeu : duels par lane */
 .lanes { display: grid; gap: 6px; }
@@ -926,13 +937,12 @@ input[type="range"] { width: 160px; accent-color: var(--gold); }
   .opp-grid { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 760px) {
+  .gb-foot { grid-template-columns: minmax(0, 1fr); }
   .live { padding: 14px 16px 24px; }
   .crumbs { display: none; }
   .turn.stage .timer { margin-left: auto; }
   .live-main .detail-2 { grid-template-columns: minmax(0, 1fr); }
 }
-
-.game-build .block-head span { display: none; }
 
 /* En jeu : chargement des profils (affichés tous ensemble une fois prêts) */
 .lanes-loading { display: grid; gap: 10px; padding: 18px; background: var(--ink-1); border: 1px solid var(--line-soft); }
