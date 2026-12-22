@@ -446,6 +446,19 @@ def _aram_blocks(blocks: list[dict[str, Any]], items: ItemCatalog) -> list[dict[
     return result
 
 
+def with_suggestions(variant: dict[str, Any], items: ItemCatalog, aram: bool) -> dict[str, Any]:
+    """Proposal whose situational items, when too few, are completed with usual ones of its style, in their own block."""
+    blocks = [b for b in variant["blocks"] if b.get("key") != "suggested"]
+    ids = {b.get("key"): [int(i["id"]) for i in b["items"]] for b in blocks}
+    core, situational = ids.get("core", []), ids.get("situational", [])
+    style = variant.get("style") or styles.build_style(core, items)
+    extra = styles.suggested_for(style, core, situational, items, aram) if style else []
+    if extra:
+        at = next((n for n, b in enumerate(blocks) if b.get("key") == "consumables"), len(blocks))
+        blocks.insert(at, _block("suggested", "Suggérés (courants pour ce style)", extra))
+    return {**variant, "blocks": blocks}
+
+
 def lane_variant_for_aram(variant: dict[str, Any], items: ItemCatalog, spells: list[int]) -> dict[str, Any]:
     """A lane proposal offered in ARAM: ARAM spells and shop, no lane start (Doran's items)."""
     blocks = [b for b in variant["blocks"] if b.get("key") != "starter"]

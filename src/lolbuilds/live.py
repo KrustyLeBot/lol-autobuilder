@@ -32,7 +32,7 @@ from .ddragon import DataDragon, StaticData
 from .models import Build
 from .players import MATCH_FIELDS, PROFILE_FIELDS
 from .sources import BuildSourceError
-from .sources.opgg import OpggClient, OpggSource, lane_variant_for_aram, styled_variants, with_variants
+from .sources.opgg import OpggClient, OpggSource, lane_variant_for_aram, styled_variants, with_suggestions, with_variants
 
 log = logging.getLogger(__name__)
 
@@ -41,7 +41,7 @@ log = logging.getLogger(__name__)
 PLAYER_SESSIONS = 5
 PLAYER_TTL = 600.0  # secondes : un profil/une liste de parties ne reste pas en mémoire plus de 10 min
 MAX_ARAM_STYLES = 6
-STYLES_VERSION = 2  # to raise when the split changes: today's cached builds are then split again
+STYLES_VERSION = 3  # to raise when the split changes: today's cached builds are then split again
 
 
 def styles_stamp() -> str:
@@ -264,9 +264,10 @@ class LiveBuilds:
             variants = variants or list(build.variants)
         if role == ARAM:
             variants = self._with_lane_styles(champion, build, variants)
+        variants = [with_suggestions(v, self.static.items, role == ARAM) for v in variants or build.variants]
         if failed:
             self._styles_retry_at[(champion, role)] = time.monotonic() + STALE_RETRY
-        styled = with_variants(build, variants or build.variants) if variants or build.variants else build
+        styled = with_variants(build, variants) if variants else build
         styled.styled_at = "" if failed else styles_stamp()
         self.cache.save(styled)
         log.info("OP.GG : %s %s, %d propositions", champion, role, len(styled.variants))
@@ -309,6 +310,7 @@ class LiveBuilds:
         except Exception as exc:
             log.warning("OP.GG : matchup %s vs %s indisponible (%s)", champion, opponent, exc)
             return (cached or {}).get("variants") or []
+        variants = [with_suggestions(v, self.static.items, False) for v in variants]
         _write(path, {"date": today, "variants": variants, "insight": insight})
         log.info("OP.GG : %s %s vs %s, %d propositions", champion, role, opponent, len(variants))
         return variants

@@ -770,7 +770,7 @@ function runesHtml(v) {
 }
 
 function itemsHtml(v) {
-  const titles = { starter: "Départ", core: "Core", boots: "Bottes", situational: "Situationnel", consumables: "Consommables" };
+  const titles = { starter: "Départ", core: "Core", boots: "Bottes", situational: "Situationnel", suggested: "Suggérés", consumables: "Consommables" };
   const blocks = v.blocks.map((bl) => {
     const key = bl.key || "";
     const stat = (bl.type.match(/\((.*)\)/) || [])[1] || "";

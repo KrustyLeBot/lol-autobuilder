@@ -53,6 +53,38 @@ ITEM_STYLES = {
 }
 
 
+# Usual items of each style, most useful first: they complete the situational items of a champion whose own statistics
+# list too few. Picked among the most played items of OP.GG (patch 16.24: Vayne, Kog'Maw, Jinx, Zed, Syndra, Ornn, Darius,
+# Soraka), without those that need mana, melee or a ranged attack.
+SUGGESTED = {
+    # Blade of the Ruined King, Guinsoo's Rageblade, Terminus, Wit's End, Kraken Slayer, Jak'Sho, Statikk Shiv, Phantom Dancer
+    ONHIT: (3153, 3124, 3302, 3091, 6672, 6665, 3087, 3046),
+    # Infinity Edge, Lord Dominik's Regards, Phantom Dancer, Mortal Reminder, Bloodthirster, Guardian Angel,
+    # Mercurial Scimitar, Immortal Shieldbow
+    CRIT: (3031, 3036, 3046, 3033, 3072, 3026, 3139, 6673),
+    # Serylda's Grudge, Edge of Night, Serpent's Fang, Axiom Arc, Hubris, Maw of Malmortius, Youmuu's Ghostblade, Guardian Angel
+    LETHALITY: (6694, 3814, 6695, 6696, 6697, 3156, 3142, 3026),
+    # Rabadon's Deathcap, Zhonya's Hourglass, Shadowflame, Void Staff, Banshee's Veil, Morellonomicon, Cryptbloom, Liandry's Torment
+    AP: (3089, 3157, 4645, 3135, 3102, 3165, 3137, 6653),
+    # Thornmail, Kaenic Rookern, Jak'Sho, Randuin's Omen, Unending Despair, Force of Nature, Frozen Heart, Spirit Visage
+    TANK: (3075, 2504, 6665, 3143, 2502, 4401, 3110, 3065),
+    # Death's Dance, Sterak's Gage, Spear of Shojin, Black Cleaver, Maw of Malmortius, Randuin's Omen, Guardian Angel, Force of Nature
+    FIGHTER: (6333, 3053, 3161, 3071, 3156, 3143, 3026, 4401),
+    # Redemption, Mikael's Blessing, Locket of the Iron Solari, Ardent Censer, Staff of Flowing Water, Dawncore,
+    # Knight's Vow, Shurelya's Battlesong
+    SUPPORT: (3107, 3222, 3190, 3504, 6616, 6621, 3109, 2065),
+}
+MIN_SITUATIONAL = 5  # situational items are completed up to this number
+
+# Items the game doesn't let you own together (only one per group).
+EXCLUSIVE = (
+    {3071, 3036, 3033, 6694, 3302},  # Fatality: Black Cleaver, Lord Dominik's, Mortal Reminder, Serylda's, Terminus
+    {8010, 3137, 3302, 3135},  # Blight: Bloodletter's Curse, Cryptbloom, Terminus, Void Staff
+    {3003, 3040, 6673, 3156, 3053},  # Lifeline: Archangel's, Seraph's, Immortal Shieldbow, Maw of Malmortius, Sterak's
+    {3102, 3814},  # Annul: Banshee's Veil, Edge of Night
+)
+
+
 # Styles that can be assembled from single items, each with a hand-picked usual page for champions whose own pages
 # never suit the style (OP.GG has no on-hit page for Thresh).
 ASSEMBLED_PAGES = {
@@ -217,6 +249,29 @@ def starter_for(style: str, starters: Sequence[dict[str, Any]], items: ItemCatal
         if fits:
             return max(fits, key=lambda s: s["play"])
     return None if strict else max(starters, key=lambda s: s["play"], default=None)
+
+
+def suggested_for(style: str, core: Iterable[int], situational: Iterable[int], items: ItemCatalog, aram: bool) -> list[int]:
+    """Usual items of the style that bring the situational items to `MIN_SITUATIONAL`, sold on the map and allowed
+    with the core. Empty when the champion's own statistics are enough."""
+    def base(iid: int) -> int:
+        return items.canonical(iid % 10000 if iid >= 100000 else iid)  # 126697 is Hubris in the ARAM shop
+
+    core = {base(i) for i in core}
+    own = {base(i) for i in situational}
+    banned = core | own
+    for group in EXCLUSIVE:
+        if core & group:
+            banned |= group
+    result = []
+    for iid in SUGGESTED[style]:
+        info = items.find(iid)
+        if iid in banned or not info or not info.completed:
+            continue
+        sold = items.for_aram(iid) if aram else (iid if iid in items.items else None)
+        if sold:
+            result.append(sold)
+    return result[:max(0, MIN_SITUATIONAL - len(own))]
 
 
 def situational_for(group: StyleGroup, singles: Sequence[dict[str, Any]], items: ItemCatalog) -> list[int]:

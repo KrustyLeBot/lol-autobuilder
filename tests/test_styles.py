@@ -259,6 +259,45 @@ def test_split_from_an_older_version_is_done_again(ctrl):
     assert not ctrl.live.is_styled("Varus", "bottom")
 
 
+def full_catalog() -> ItemCatalog:
+    """Every suggested item, all sold on both maps but Guardian Angel (3026) and Hubris (6697, 126697 in ARAM)."""
+    from lolbuilds.styles import SUGGESTED
+
+    ids = {i for pool in SUGGESTED.values() for i in pool}
+    return ItemCatalog.from_ddragon({"data": {
+        str(i): {"name": str(i), "tags": ["Damage"], "gold": {"total": 3000}, "maps": {"11": i < 100000, "12": i not in (3026, 6697)}}
+        for i in ids | {126697}}})
+
+
+def test_suggestions_complete_every_style_on_both_maps():
+    from lolbuilds.styles import EXCLUSIVE, STYLE_LABELS, SUGGESTED, suggested_for
+
+    items = full_catalog()
+    assert set(SUGGESTED) == set(STYLE_LABELS)
+    for style, pool in SUGGESTED.items():
+        for aram in (False, True):
+            core = pool[:3]
+            found = suggested_for(style, core, [], items, aram)
+            assert len(found) >= 3 and not set(found) & set(core), (style, aram, found)
+            for group in EXCLUSIVE:
+                assert not (set(core) & group and set(found) & group)
+    assert suggested_for("onhit", [3153, 6672, 3124], [3087], items, True) == [3302, 3091, 6665, 3046]  # Lulu
+    assert 126697 in suggested_for("lethality", [3142], [], items, True) and 6697 in suggested_for("lethality", [3142], [], items, False)
+    assert 6697 not in suggested_for("lethality", [126697], [], items, False)
+    assert suggested_for("onhit", [3153, 6672, 3124], [1, 2, 3, 4, 5], items, True) == []
+
+
+def test_suggested_items_have_their_own_block(ctrl):
+    for role in ("bottom", "aram"):
+        for v in ctrl.live.styled_build("Varus", role).variants:
+            keys = [b["key"] for b in v["blocks"]]
+            assert keys.count("suggested") <= 1 and keys[-1] == "consumables"
+            other = {i["id"] for b in v["blocks"] if b["key"] != "suggested" for i in b["items"]}
+            assert not other & {i["id"] for b in v["blocks"] if b["key"] == "suggested" for i in b["items"]}
+    keys = [b["key"] for v in ctrl.live.styled_build("Varus", "aram").variants for b in v["blocks"]]
+    assert "suggested" in keys
+
+
 def test_item_styles():
     from lolbuilds.styles import build_style
 
