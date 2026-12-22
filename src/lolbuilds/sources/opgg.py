@@ -392,22 +392,29 @@ def aram_from_classic(build: Build) -> Build:
                                source=f"{build.source}-{build.role}", fetched_at=build.fetched_at)
 
 
+ASSEMBLED_TAG = "Assemblé"  # made from the style's most played items, not from a build listed by OP.GG
+
+
 def styled_variants(data: dict[str, Any], base: Build, items: ItemCatalog, tag: str) -> list[dict[str, Any]]:
     """One coherent proposal per play style, from the lists read by `OpggSource.fetch_styles`.
 
     Spells and skill order only exist for the champion as a whole in this role: they come from `base`."""
     groups = styles.group_builds(data["builds"], items)
+    listed = len(groups)
+    if base.role == ARAM:
+        groups += styles.assembled_groups(data["singles"], items, {g.style for g in groups})
     flat = base.variants[0] if base.variants else {}
     spells = (flat.get("details") or base.details or {}).get("spells") or {}
     skills = (flat.get("details") or base.details or {}).get("skills") or []
     variants = []
-    for group in groups:
-        page = styles.rune_page(group.style, data["pages"])
+    for n, group in enumerate(groups):
+        assembled = n >= listed
+        page = styles.assembled_page(group.style, data["pages"]) if assembled else styles.rune_page(group.style, data["pages"])
         if not page:
             continue
         runes = {"primary_page_id": page["primary"], "secondary_page_id": page["sub"], "primary_rune_ids": page["perks"],
                  "play": page["play"], "win": page["win"], "pick_rate": page["pick_rate"]}
-        starter = styles.starter_for(group.style, data["starters"], items, base.role == ARAM)
+        starter = styles.starter_for(group.style, data["starters"], items, base.role == ARAM, strict=assembled)
         if base.role == "utility":
             starter = styles.with_support_item(starter, items)
         v = _variant(runes, {"ids": base.spells}, starter=starter,
@@ -416,6 +423,10 @@ def styled_variants(data: dict[str, Any], base: Build, items: ItemCatalog, tag: 
         if base.role == ARAM:
             v["blocks"] = _aram_blocks(v["blocks"], items)
         v["details"]["spells"] = spells or None
+        if assembled:
+            v["assembled"] = True
+            v["tags"] = [tag, ASSEMBLED_TAG]
+            next(b for b in v["blocks"] if b["key"] == "core")["type"] = "Core (items les plus joués)"
         v["details"]["runes"]["fallback"] = group.games < styles.SMALL_SAMPLE
         v["details"]["skillsShared"] = len(groups) > 1
         # Runes are shared by several styles: the figures shown are those of the style's item builds.

@@ -198,6 +198,67 @@ def test_unreadable_pages_keep_the_single_build(ctrl):
     assert len(ctrl.live.source.pages.calls) == 1  # no hammering: next attempt later
 
 
+# ARAM single items of op.gg, patch 16.24: id -> (games, pick %, winrate %). None is in a listed complete build.
+LULU = {6655: (332, 10.07, 40.36), 3153: (223, 6.77, 44.39), 6672: (195, 5.92, 38.46), 3124: (138, 4.19, 44.2),
+        4645: (107, 3.25, 39.25), 3165: (101, 3.06, 49.5)}
+THRESH = {3087: (89, 1.9, 48.31), 3031: (69, 1.47, 28.99), 6676: (56, 1.19, 25.0), 3153: (47, 1.0, 31.91),
+          3095: (44, .94, 27.27), 3091: (43, .92, 51.16), 6672: (30, .64, 30.0)}
+
+
+def singles(rows):
+    return [{"ids": [i], "play": n, "win": round(n * wr / 100), "pick_rate": pick / 100} for i, (n, pick, wr) in rows.items()]
+
+
+def aram_variants(rows, listed, pages):
+    from lolbuilds.sources.opgg import styled_variants
+
+    items = catalog()
+    for iid, tags in ((6655, "SpellDamage Mana"), (3165, "SpellDamage Health"),
+                      (6617, "SpellDamage ManaRegen"), (3504, "SpellDamage ManaRegen")):
+        items.items[iid] = type(items.items[3157])(iid, str(iid), True, False, False, frozenset(tags.split()))
+    base = make_build(role="aram", source="opgg", spells=[4, 32], details={"skills": ["Q"]},
+                      itemSet={"title": "t", "associatedChampions": [1], "associatedMaps": [12], "blocks": []})
+    data = {"builds": [{"ids": listed, "play": 27, "win": 14, "pick_rate": .9}], "singles": singles(rows),
+            "boots": [{"ids": [i], "play": n, "win": n // 2, "pick_rate": .1} for i, n in ((3158, 15207), (3006, 1856), (3020, 1445))],
+            "starters": [{"ids": [3070], "play": 86, "win": 45, "pick_rate": .4}, {"ids": [1037, 1042, 1042], "play": 3, "win": 2, "pick_rate": .01}],
+            "pages": [{"perks": [ks, 1, 2, 3, 4, 5, 5005, 5008, 5001], "primary": primary, "sub": 8100, "play": n, "win": round(n * wr), "pick_rate": pick}
+                      for ks, primary, n, pick, wr in pages]}
+    return styled_variants(data, base, items, "Build ARAM")
+
+
+def test_aram_style_seen_only_in_the_single_items_is_assembled():
+    lulu = aram_variants(LULU, [6617, 3504], [(8214, 8200, 14152, .5434, .4955), (8005, 8000, 3289, .1263, .3779)])
+    assert [v["style"] for v in lulu] == ["support", "ap", "onhit"]
+    onhit = lulu[2]
+    assert core(onhit) == [3153, 6672, 3124] and onhit["perks"][0] == 8005 and onhit["tags"] == ["Build ARAM", "Assemblé"]
+    assert next(b["items"][0]["id"] for b in onhit["blocks"] if b["key"] == "boots") == "3006"
+    assert not lulu[0].get("assembled")
+
+
+def test_assembled_style_without_a_suitable_page_uses_a_common_one():
+    thresh = aram_variants(THRESH, [3190, 3190], [(8439, 8400, 15060, .3942, .5122)])
+    assert [v["style"] for v in thresh] == ["tank", "onhit"]  # crit: too rarely played
+    assert core(thresh[1]) == [3087, 3153, 3091] and thresh[1]["perks"][0] == 8008 and len(thresh[1]["perks"]) == 9
+    assert thresh[1]["details"]["runes"]["fallback"]  # 89 games
+
+
+def test_item_that_only_evolves_is_a_finished_one():
+    def item(total, into=(), purchasable=True):
+        return {"name": "x", "tags": [], "into": list(into), "gold": {"total": total, "purchasable": purchasable}}
+
+    items = ItemCatalog.from_ddragon({"data": {"10": item(2250, ["11"]), "11": item(2250, purchasable=False),
+                                               "12": item(1300, ["13"]), "13": item(3000)}})
+    assert items.items[10].completed and not items.items[12].completed
+    assert items.canonical(11) == 10
+
+
+def test_split_from_an_older_version_is_done_again(ctrl):
+    build = ctrl.live.styled_build("Varus", "bottom")
+    build.styled_at = build.styled_at.split(":")[1]  # format before 0.6.11
+    ctrl.live.cache.save(build)
+    assert not ctrl.live.is_styled("Varus", "bottom")
+
+
 def test_item_styles():
     from lolbuilds.styles import build_style
 

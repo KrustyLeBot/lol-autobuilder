@@ -100,11 +100,22 @@ class ItemInfo:
 class ItemCatalog:
     items: dict[int, ItemInfo] = field(default_factory=dict)
     aram_items: dict[int, ItemInfo] = field(default_factory=dict)  # sold on the Howling Abyss only
+    evolved_from: dict[int, int] = field(default_factory=dict)  # evolved item (not sold) -> item to buy
 
     @classmethod
     def from_ddragon(cls, item_json: dict[str, Any]) -> ItemCatalog:
         cat = cls()
-        for sid, it in item_json["data"].items():
+        data = item_json["data"]
+
+        def sold(sid: str) -> bool:
+            return data[sid].get("gold", {}).get("purchasable", True)
+
+        for sid, it in data.items():
+            # An item that only evolves by itself (Whispering Circlet into Diadem of Songs) is a finished one.
+            into = [str(i) for i in it.get("into") or []]
+            evolves = bool(into) and all(i in data and not sold(i) for i in into)
+            if evolves and len(into) == 1 and sold(sid):
+                cat.evolved_from[int(into[0])] = int(sid)
             tags = set(it.get("tags", []))
             gold = it.get("gold", {})
             maps = it.get("maps", {})
@@ -114,7 +125,7 @@ class ItemCatalog:
             iid = int(sid)
             boots = "Boots" in tags and iid != 1001  # 1001 = bottes de base
             consumable = bool(tags & {"Consumable", "Trinket"}) or it.get("consumed", False)
-            completed = (not it.get("into") and gold.get("total", 0) >= 1000 and not consumable) or boots
+            completed = ((not it.get("into") or evolves) and gold.get("total", 0) >= 1000 and not consumable) or boots
             target = cat.items if on_sr else cat.aram_items
             target[iid] = ItemInfo(iid, it.get("name", sid), completed, boots, consumable, frozenset(tags),
                                     bool(maps.get("12", True)))
@@ -126,7 +137,7 @@ class ItemCatalog:
 
     def canonical(self, item_id: int) -> int:
         """Item to buy: Manamune for Muramana, and the base item for an unknown mode variant (126697 is Hubris)."""
-        item_id = TRANSFORMED.get(item_id, item_id)
+        item_id = TRANSFORMED.get(item_id) or self.evolved_from.get(item_id, item_id)
         return item_id if self.find(item_id) or not self.find(item_id % 10000) else item_id % 10000
 
     def for_aram(self, item_id: int) -> int | None:

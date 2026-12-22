@@ -41,6 +41,13 @@ log = logging.getLogger(__name__)
 PLAYER_SESSIONS = 5
 PLAYER_TTL = 600.0  # secondes : un profil/une liste de parties ne reste pas en mémoire plus de 10 min
 MAX_ARAM_STYLES = 6
+STYLES_VERSION = 2  # to raise when the split changes: today's cached builds are then split again
+
+
+def styles_stamp() -> str:
+    return f"{STYLES_VERSION}:{date.today().isoformat()}"
+
+
 STALE_RETRY = 300.0  # secondes entre deux tentatives quand OP.GG est tombé et qu'on sert les rôles de la veille
 
 
@@ -231,7 +238,7 @@ class LiveBuilds:
         if not self._is_fresh(champion, role):
             return False
         build = self.cache.load(champion, role)
-        return bool(build and build.styled_at == date.today().isoformat()) \
+        return bool(build and build.styled_at == styles_stamp()) \
             or time.monotonic() < self._styles_retry_at.get((champion, role), 0.0)
 
     def styled_build(self, champion: str, role: str) -> Build | None:
@@ -260,22 +267,25 @@ class LiveBuilds:
         if failed:
             self._styles_retry_at[(champion, role)] = time.monotonic() + STALE_RETRY
         styled = with_variants(build, variants or build.variants) if variants or build.variants else build
-        styled.styled_at = "" if failed else today
+        styled.styled_at = "" if failed else styles_stamp()
         self.cache.save(styled)
         log.info("OP.GG : %s %s, %d propositions", champion, role, len(styled.variants))
         return styled
 
     def _with_lane_styles(self, champion: str, build: Build, own: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        """`own` ARAM proposals plus the styles only played on the champion's lanes (Varus: AP comes from top)."""
-        result = list(own)
-        seen = {v.get("style") for v in own}
+        """`own` ARAM proposals plus the styles only played on the champion's lanes (Varus: AP comes from top).
+
+        A real lane build is preferred to one assembled from ARAM items: the latter only fill the gaps, last."""
+        result = [v for v in own if not v.get("assembled")]
+        seen = {v.get("style") for v in result}
         for lane in self.champion_roles(champion):
             lane_build = self.styled_build(champion, lane)
             for v in lane_build.variants if lane_build else []:
                 if v.get("style") and v["style"] not in seen and len(result) < MAX_ARAM_STYLES:
                     seen.add(v["style"])
                     result.append(lane_variant_for_aram(v, self.static.items, build.spells))
-        return result
+        result += [v for v in own if v.get("assembled") and v["style"] not in seen]
+        return result[:MAX_ARAM_STYLES]
 
     def request_refresh(self, champion: str) -> None:
         """The next read of each build of the champion goes back to OP.GG, whatever its date."""

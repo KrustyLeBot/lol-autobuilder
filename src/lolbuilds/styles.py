@@ -53,6 +53,19 @@ ITEM_STYLES = {
 }
 
 
+# Styles that can be assembled from single items, each with a hand-picked usual page for champions whose own pages
+# never suit the style (OP.GG has no on-hit page for Thresh).
+ASSEMBLED_PAGES = {
+    ONHIT: (8000, 8100, (8008, 9111, 9104, 8014, 8135, 8139, 5005, 5008, 5001)),
+    CRIT: (8000, 8100, (8008, 9111, 9104, 8014, 8135, 8139, 5005, 5008, 5001)),
+    LETHALITY: (8100, 8000, (8128, 8139, 8140, 8135, 8009, 8014, 5008, 5008, 5001)),
+    AP: (8100, 8200, (8112, 8143, 8140, 8106, 8210, 8226, 5008, 5008, 5001)),
+}
+MIN_ASSEMBLED_PICK = 0.015  # share of the games with the style's first item...
+MIN_ASSEMBLED_GAMES = 40
+MIN_ASSEMBLED_THIRD = 0.007  # ...and with its third one
+
+
 def item_styles(info: ItemInfo | None) -> set[str]:
     """Styles an item belongs to; hybrid items count for several, neutral ones (Manamune) for none.
 
@@ -141,6 +154,38 @@ def rune_page(style: str, pages: Sequence[dict[str, Any]]) -> dict[str, Any] | N
     return best
 
 
+def assembled_groups(singles: Sequence[dict[str, Any]], items: ItemCatalog, known: Iterable[str]) -> list[StyleGroup]:
+    """Damage styles seen in the single items but in none of the listed builds, most played first (ARAM).
+
+    OP.GG lists 15 complete builds; in ARAM they cover a few hundred games, so a minority style (on-hit Lulu) is absent
+    although thousands of games back its items. The build is made of the style's three most played items; its figures
+    are those of its first item (games, pick) and of the three together (winrate)."""
+    result = []
+    rows = sorted((s for s in singles if s["ids"]), key=lambda s: s["play"], reverse=True)
+    for style in ASSEMBLED_PAGES:
+        if style in known:
+            continue
+        own = [(s, item_styles(items.find(s["ids"][0]))) for s in rows if completed_ids(s, items)]
+        own = [(s, found) for s, found in own if style in found][:3]
+        if (len(own) < 3 or own[0][0]["pick_rate"] < MIN_ASSEMBLED_PICK or own[0][0]["play"] < MIN_ASSEMBLED_GAMES
+                or own[2][0]["pick_rate"] < MIN_ASSEMBLED_THIRD or sum(found == {style} for _, found in own) < 2):
+            continue
+        picked = [s for s, _ in own]
+        games = picked[0]["play"]
+        rate = sum(s["win"] for s in picked) / sum(s["play"] for s in picked)
+        core = {"ids": [s["ids"][0] for s in picked], "play": games, "win": round(games * rate), "pick_rate": picked[0]["pick_rate"]}
+        result.append(StyleGroup(style, [core], games, games * rate, core["pick_rate"]))
+    return sorted(result, key=lambda g: g.games, reverse=True)
+
+
+def assembled_page(style: str, pages: Sequence[dict[str, Any]]) -> dict[str, Any]:
+    """The champion's own page when one suits the style, else a common page of that style."""
+    if any(p["perks"][0] in KEYSTONES[style] for p in pages):
+        return rune_page(style, pages)  # type: ignore[return-value]
+    primary, sub, perks = ASSEMBLED_PAGES[style]
+    return {"perks": list(perks), "primary": primary, "sub": sub, "play": 0, "win": 0, "pick_rate": 0.0}
+
+
 def _winrate(row: dict[str, Any]) -> float:
     return row["win"] / row["play"] if row["play"] else 0.0
 
@@ -157,8 +202,9 @@ def with_support_item(starter: dict[str, Any] | None, items: ItemCatalog) -> dic
     return {**starter, "ids": [WORLD_ATLAS, *starter["ids"]]}
 
 
-def starter_for(style: str, starters: Sequence[dict[str, Any]], items: ItemCatalog, aram: bool) -> dict[str, Any] | None:
-    """Most played start. In ARAM it already holds components: one that leads to the style is preferred."""
+def starter_for(style: str, starters: Sequence[dict[str, Any]], items: ItemCatalog, aram: bool,
+                strict: bool = False) -> dict[str, Any] | None:
+    """Most played start. In ARAM it already holds components: one that leads to the style is preferred (`strict`: or none)."""
     suits: dict[str, Callable[[frozenset[str]], bool]] = {
         ONHIT: lambda t: "AttackSpeed" in t,
         CRIT: lambda t: bool(t & {"CriticalStrike", "AttackSpeed"}),
@@ -167,10 +213,10 @@ def starter_for(style: str, starters: Sequence[dict[str, Any]], items: ItemCatal
         TANK: lambda t: bool(t & {"Health", "Armor", "SpellBlock"}),
     }
     if aram and style in suits:
-        fits = [s for s in starters if s["play"] >= MIN_STYLE_GAMES and any((info := items.find(i)) and suits[style](info.tags) for i in s["ids"])]
+        fits = [s for s in starters if (strict or s["play"] >= MIN_STYLE_GAMES) and any((info := items.find(i)) and suits[style](info.tags) for i in s["ids"])]
         if fits:
             return max(fits, key=lambda s: s["play"])
-    return max(starters, key=lambda s: s["play"], default=None)
+    return None if strict else max(starters, key=lambda s: s["play"], default=None)
 
 
 def situational_for(group: StyleGroup, singles: Sequence[dict[str, Any]], items: ItemCatalog) -> list[int]:
