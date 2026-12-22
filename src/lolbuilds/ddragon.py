@@ -92,11 +92,14 @@ class ItemInfo:
     completed: bool  # objet final (ne se transforme plus)
     boots: bool
     consumable: bool  # potions, wards, trinkets...
+    tags: frozenset[str] = frozenset()  # Data Dragon tags ("CriticalStrike", "SpellDamage"...)
+    aram: bool = True  # sold on the Howling Abyss
 
 
 @dataclass
 class ItemCatalog:
     items: dict[int, ItemInfo] = field(default_factory=dict)
+    aram_items: dict[int, ItemInfo] = field(default_factory=dict)  # sold on the Howling Abyss only
 
     @classmethod
     def from_ddragon(cls, item_json: dict[str, Any]) -> ItemCatalog:
@@ -104,15 +107,39 @@ class ItemCatalog:
         for sid, it in item_json["data"].items():
             tags = set(it.get("tags", []))
             gold = it.get("gold", {})
-            on_sr = it.get("maps", {}).get("11", True)
-            if not on_sr or not gold.get("purchasable", True):
+            maps = it.get("maps", {})
+            on_sr = maps.get("11", True)
+            if not (on_sr or maps.get("12")) or not gold.get("purchasable", True):
                 continue
             iid = int(sid)
             boots = "Boots" in tags and iid != 1001  # 1001 = bottes de base
             consumable = bool(tags & {"Consumable", "Trinket"}) or it.get("consumed", False)
             completed = (not it.get("into") and gold.get("total", 0) >= 1000 and not consumable) or boots
-            cat.items[iid] = ItemInfo(iid, it.get("name", sid), completed, boots, consumable)
+            target = cat.items if on_sr else cat.aram_items
+            target[iid] = ItemInfo(iid, it.get("name", sid), completed, boots, consumable, frozenset(tags),
+                                    bool(maps.get("12", True)))
         return cat
+
+    def find(self, item_id: int) -> ItemInfo | None:
+        """Item of either map (Summoner's Rift first)."""
+        return self.items.get(item_id) or self.aram_items.get(item_id)
+
+    def canonical(self, item_id: int) -> int:
+        """Item to buy: Manamune for Muramana, and the base item for an unknown mode variant (126697 is Hubris)."""
+        item_id = TRANSFORMED.get(item_id, item_id)
+        return item_id if self.find(item_id) or not self.find(item_id % 10000) else item_id % 10000
+
+    def for_aram(self, item_id: int) -> int | None:
+        """Same item in the ARAM shop (Hubris has its own id there), None if it isn't sold."""
+        info = self.find(item_id)
+        if not info or info.aram:
+            return item_id
+        return next((i for i in (120000 + item_id,) if i in self.aram_items), None)
+
+    def is_any_boots(self, item_id: int) -> bool:
+        """Boots of either map, basic ones included."""
+        info = self.find(item_id)
+        return bool(info and "Boots" in info.tags)
 
     def is_completed(self, item_id: int) -> bool:
         info = self.items.get(item_id)
@@ -128,6 +155,7 @@ class ItemCatalog:
         return bool(info) and item_id not in TRINKETS
 
 
+TRANSFORMED = {3042: 3004, 3040: 3003, 3121: 3119}  # Muramana, Seraph's Embrace, Fimbulwinter: not sold as such
 TRINKETS = {3340, 3363, 3364, 3330}
 
 

@@ -169,6 +169,11 @@ img { display: block; max-width: 100%; }
 }
 .seg button[aria-pressed="true"] { background: var(--gold); color: var(--ink-0); border-color: var(--gold); }
 
+.navctl { display: flex; gap: 4px; }
+.navctl button { display: grid; place-items: center; width: 28px; height: 24px; border: 1px solid var(--line); background: var(--ink-1); color: var(--text-dim); cursor: pointer; }
+.navctl svg { width: 14px; height: 14px; }
+.navctl button:hover:not(:disabled) { color: var(--gold-hi); border-color: var(--gold-deep); }
+.navctl button:disabled { opacity: .35; cursor: default; }
 .winctl { display: flex; height: 100%; }
 .winctl button {
   width: 46px; height: 100%; border: 0; background: transparent; color: var(--text-dim); cursor: pointer;
@@ -485,11 +490,12 @@ img { display: block; max-width: 100%; }
 .chip {
   display: grid; place-items: center; width: 32px; height: 32px; border: 1px solid var(--line); background: var(--ink-1); color: var(--text-mute); cursor: pointer;
 }
+.chip.all { width: auto; padding: 0 12px; font: 600 12px/1 var(--f-display); letter-spacing: .06em; text-transform: uppercase; }
 .chip svg { width: 16px; height: 16px; }
 .chip[aria-pressed="true"] { color: var(--gold-hi); border-color: var(--gold-deep); background: color-mix(in srgb, var(--gold) 12%, var(--ink-1)); }
 .lib-table { padding: 8px 32px 32px; }
 .lib-row {
-  display: grid; grid-template-columns: 40px minmax(140px, 1.4fr) 110px 90px 110px 70px 120px; align-items: center; gap: 14px;
+  display: grid; grid-template-columns: 40px minmax(140px, 1fr) minmax(220px, 1.2fr); align-items: center; gap: 14px;
   width: 100%; padding: 9px 10px; border: 0; border-bottom: 1px solid var(--line-soft); background: transparent; text-align: left; cursor: pointer;
 }
 .lib-row:hover { background: var(--ink-1); }
@@ -497,12 +503,11 @@ img { display: block; max-width: 100%; }
 .lib-row.header:hover { background: transparent; }
 .lib-row .icon { width: 36px; height: 36px; }
 .lib-name { font: 600 15px/1.1 var(--f-display); }
+.lib-roles { display: flex; gap: 14px; flex-wrap: wrap; }
 .lib-role { display: flex; align-items: center; gap: 6px; color: var(--text-dim); font-size: 13px; }
 .lib-role svg { width: 14px; height: 14px; }
-.lib-wr { font: 600 15px/1 var(--f-display); }
-.lib-dim { color: var(--text-dim); font-size: 13px; }
-.lib-key { display: flex; gap: 4px; }
-.lib-key img { width: 26px; height: 26px; }
+.lib-none { padding: 28px 10px; color: var(--text-dim); font-size: 13px; }
+.lib-bar { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 14px 32px 0; }
 .stale { color: var(--warn); }
 
 /* ------------------------------------------------------------------ tooltip & toasts */
@@ -527,8 +532,6 @@ img { display: block; max-width: 100%; }
 
 @media (max-width: 1100px) {
   .detail { grid-template-columns: minmax(0, 1fr); }
-  .lib-row { grid-template-columns: 40px minmax(120px, 1fr) 100px 80px 90px; }
-  .lib-row > :nth-child(6), .lib-row > :nth-child(7) { display: none; }
 }
 @media (max-width: 760px) {
   .app { grid-template-columns: 58px minmax(0, 1fr); }

@@ -415,6 +415,42 @@ class Controller:
             "locked": False, "fetching": False, "opponent": None, "build": build.to_dict() if build else None,
         }
 
+    def champion_list(self) -> list[dict[str, Any]]:
+        """Every champion with the lanes it really plays (OP.GG, completed by the cache). ARAM is open to all."""
+        cached: dict[str, set[str]] = {}
+        for path in self.cache.build_paths():
+            champion, role = path.stem.rsplit("_", 1)
+            if role in ROLES:
+                cached.setdefault(champion, set()).add(role)
+        played = self.live.all_champion_roles() if self.live else {}
+        mains = self.live.main_roles() if played else {}
+        rows = []
+        for champion_id, champ in self.champions.by_key.items():
+            roles = played.get(champ) or cached.get(champ, set())
+            rows.append({"championId": champion_id, "champion": champ, "name": self.champions.names.get(champ, champ),
+                         "roles": sorted(roles, key=ROLES.index), "main": mains.get(champ, "")})
+        return sorted(rows, key=lambda r: r["name"].casefold())
+
+    def library_build(self, champion_id: int, role: str, refresh: bool = False) -> dict[str, Any]:
+        """A champion's page in the library: today's builds for a position, read from OP.GG when needed (blocking)."""
+        champ = self.champions.by_key.get(champion_id)
+        if not champ:
+            return self.peek_build(champion_id, role)
+        lanes = (self.live.champion_roles(champ) if self.live else []) \
+            or [b.role for b in self.cache.builds_for_champion(champ)]
+        role = role or (self.live.role_for(champ, "") if self.live else None) or (lanes[0] if lanes else ARAM)
+        updated = None
+        if self.live:
+            if refresh:
+                self.live.request_refresh(champ)
+            build = self.live.styled_build(champ, role)
+            updated = bool(build and build.fetched_at == date.today().isoformat())
+        page = self.peek_build(champion_id, role)
+        positions = {*lanes, role} | ({ARAM} if self.cfg.opgg.aram else set())
+        page["roles"] = [r for r in (*ROLES, ARAM) if r in positions]
+        page["updated"] = updated
+        return page
+
     def _build_mode(self) -> str:
         return "aram" if self._aram_mode() else "classic"
 
@@ -471,9 +507,16 @@ class Controller:
         if extra and not self._manual:
             variant = 0
         else:
-            preferred = self.prefs.data["preferred"].get(f"{base.champion}_{base.role}", 0) if base else 0
+            preferred = self._preferred_index(base) if base else 0
             variant = (preferred + len(extra)) if base and preferred < max(1, len(base.variants)) else 0
         self.state["selection"] = {"variant": variant, "spells": None}
+
+    def _preferred_index(self, base: Build) -> int:
+        """Remembered proposal: a style name (the order changes with the statistics), or an index for unstyled builds."""
+        saved = self.prefs.data["preferred"].get(f"{base.champion}_{base.role}", 0)
+        if isinstance(saved, str):
+            return next((i for i, v in enumerate(base.variants) if v.get("style") == saved), 0)
+        return 0 if any(v.get("style") for v in base.variants) else saved
 
     def _apply_key(self) -> tuple[Any, ...] | None:
         cur = self.state["current"]
@@ -551,7 +594,8 @@ class Controller:
         if not auto:
             extra = len(self._matchup_variants())
             if remember and variant >= extra:  # préférence mémorisée seulement parmi les builds globaux
-                self.prefs.data["preferred"][f"{self.build.champion}_{self.build.role}"] = variant - extra
+                self.prefs.data["preferred"][f"{self.build.champion}_{self.build.role}"] = \
+                    self.build.variants[variant].get("style") or variant - extra
                 self.prefs.save()
         ok = all(steps.values())
         await self.toast("ok" if ok else "warn", ("Build appliqué" if ok else "Build appliqué en partie") + (" automatiquement" if auto else ""))
@@ -1106,11 +1150,11 @@ class Controller:
         cur["roles"] = sorted(set(cur["roles"]) | set(self._live_roles.get(champ, [])) | {role}, key=ROLES.index)
 
         # 2) build global du jour
-        if not self.cache.is_fresh(champ, role, date.today()):
+        if not await asyncio.to_thread(self.live.is_styled, champ, role):
             cur["fetching"] = True
             await self.broadcast()
             try:
-                build = await asyncio.to_thread(self.live.global_build, champ, role)
+                build = await asyncio.to_thread(self.live.styled_build, champ, role)
             except Exception:
                 log.exception("OP.GG : build %s %s", champ, role)
                 build = None
@@ -1129,7 +1173,7 @@ class Controller:
         # 2 bis) « Atypique » : le build ARAM du champion (une requête par champion et par jour, puis le cache)
         if self.cfg.opgg.aram and self.prefs.data["atypical"]:  # option off : pas de requête ARAM en plus
             try:
-                aram = await asyncio.to_thread(self.live.global_build, champ, ARAM)
+                aram = await asyncio.to_thread(self.live.styled_build, champ, ARAM)
             except Exception:
                 log.exception("OP.GG : build ARAM de %s", champ)
                 aram = None
@@ -1188,13 +1232,19 @@ class Controller:
         self._maybe_auto_apply()
 
     async def _live_refresh_aram(self, cur: dict[str, Any], champ: str) -> None:
-        """ARAM : pas de lane ni d'adversaire, un seul build (stats d'ARAM) du jour pour le champion."""
+        """ARAM : pas de lane ni d'adversaire ; un build par style de jeu (stats d'ARAM, puis lanes jouées)."""
         assert self.live
-        if not self.cache.is_fresh(champ, ARAM, date.today()):
+        if not await asyncio.to_thread(self.live.is_styled, champ, ARAM):
             cur["fetching"] = True
             await self.broadcast()
             try:
-                build = await asyncio.to_thread(self.live.global_build, champ, ARAM)
+                if not cur["build"]:  # something to show while the other styles are being read
+                    self._base = await asyncio.to_thread(self.live.global_build, champ, ARAM)
+                    if self.state["current"] is not cur:
+                        return
+                    self._compose()
+                    await self.broadcast()
+                build = await asyncio.to_thread(self.live.styled_build, champ, ARAM)
             except Exception:
                 log.exception("OP.GG : build ARAM de %s", champ)
                 build = None
@@ -1329,20 +1379,19 @@ def make_app(ctrl: Controller) -> web.Application:
 
     @routes.get("/api/library")
     async def library(_req: web.Request) -> web.Response:
-        rows = []
-        for b in ctrl.cache.all_builds():
-            if b:
-                rows.append({
-                    "champion": b.champion, "championId": b.champion_id, "role": b.role, "roleLabel": ROLE_LABELS.get(b.role, b.role),
-                    "winrate": b.winrate, "games": b.sample_size, "patch": b.patch, "fetchedAt": b.fetched_at,
-                    "variants": len(b.variants) or 1, "primaryStyle": b.primaryStyle, "keystone": b.perks[0],
-                })
-        return web.json_response(rows)
+        rows = await asyncio.to_thread(ctrl.champion_list)
+        return web.json_response({"champions": rows, "cached": len(ctrl.cache.build_paths())})
 
     @routes.get("/api/peek")
     async def peek(req: web.Request) -> web.Response:
-        """Build de la bibliothèque, sans rien changer à l'état du champ select."""
-        return web.json_response({"current": ctrl.peek_build(int(req.query["championId"]), req.query.get("role", ""))})
+        """Builds d'un champion dans une position, sans rien changer à l'état du champ select."""
+        page = await asyncio.to_thread(ctrl.library_build, int(req.query["championId"]), req.query.get("role", ""),
+                                       req.query.get("refresh") == "1")
+        fetched = (page["build"] or {}).get("fetched_at")
+        if fetched and fetched > (ctrl.state["lastPrefetch"] or ""):
+            ctrl.state["lastPrefetch"] = fetched
+            await ctrl.broadcast()
+        return web.json_response({"current": page})
 
     @routes.post("/api/open")
     async def open_build(req: web.Request) -> web.Response:

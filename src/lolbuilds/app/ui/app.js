@@ -7,7 +7,7 @@ const api = () => window.pywebview?.api;
 let S = null;            // données statiques (noms fr, descriptions) : /api/static
 let state = null;        // état courant poussé par le serveur
 let view = "live";
-let library = [];
+let library = { champions: [], cached: 0 };  // une ligne par champion : { championId, champion, name, roles }
 let libRole = "";
 let lastKey = "";
 let lastToast = null;
@@ -27,7 +27,6 @@ const ROLE_SVG = {
   // ARAM (Abîme hurlant) : un flocon, une seule voie
   aram: '<path d="M8 1.5v13M2.4 4.75l11.2 6.5M2.4 11.25l11.2-6.5M6.4 2.6 8 4.2l1.6-1.6M6.4 13.4 8 11.8l1.6 1.6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>',
 };
-const LIB_ROLES = [...ROLE_ORDER, "aram"];  // filtres de la bibliothèque
 const SHARD_ABBR = { adaptive: "FA", attackspeed: "VA", haste: "AC", movespeed: "VD", healthscaling: "PV+", health: "PV", tenacity: "TÉN", armor: "AR", magicres: "RM" };
 const FLASH = 4;
 
@@ -36,6 +35,7 @@ const pct = (x, d = 1) => (x * 100).toFixed(d).replace(".", ",") + " %";
 const int = (n) => new Intl.NumberFormat("fr-FR").format(n);
 const day = (iso) => (iso ? new Date(iso + "T12:00:00").toLocaleDateString("fr-FR", { day: "numeric", month: "short" }) : "—");
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const variantName = (v) => [v.styleLabel, perk(v.perks[0])?.name || "Runes"].filter(Boolean).join(" · ");
 const wrClass = (wr) => (wr >= 0.52 ? "good" : wr < 0.48 ? "bad" : "");
 const roleIcon = (r) => `<svg viewBox="0 0 16 16" aria-hidden="true">${ROLE_SVG[r] || ""}</svg>`;
 
@@ -373,14 +373,14 @@ function emptyHtml(kind) {
     ${kind === "pick" ? "" : `<button type="button" class="btn" data-goto="library">Parcourir les builds</button>`}</div></div>`;
 }
 
-function libraryCountGuess() { return library.length || 0; }
+function libraryCountGuess() { return library.cached || 0; }
 
 function heroHtml(cur, cs, library = false) {
   const c = champ(cur.championId);
   const b = cur.build;
   if (!library) timerEnds = cs?.timer?.endsAt || null;  // la bibliothèque ne touche pas au minuteur du champ select
   const timer = !library && timerEnds ? `<span class="timer num js-timer"></span>` : "";
-  const phase = library ? "Bibliothèque" : cs ? (cur.locked ? "Champion verrouillé" : cur.preview ? "Aperçu · bon pick" : "Champion survolé") : "Aperçu";
+  const phase = library ? "Builds" : cs ? (cur.locked ? "Champion verrouillé" : cur.preview ? "Aperçu · bon pick" : "Champion survolé") : "Aperçu";
   const roles = (cur.roles.length ? cur.roles : [cur.role]).filter(Boolean);
   const tabs = roles.map((r) => `<button type="button" class="role-tab" data-role="${r}" aria-pressed="${r === cur.role}">
       ${roleIcon(r)}${ROLE_LABEL[r] || r}${r === cur.assigned ? '<span class="assigned" title="Rôle assigné"></span>' : ""}</button>`).join("");
@@ -468,7 +468,7 @@ function portraitHtml(cur, cs) {
 
 function sideHintHtml(cs) {
   if (!cs) return "";
-  return `<p class="side-msg">Survole ou verrouille un champion : ses builds OP.GG s'affichent ici, triés par winrate.</p>`;
+  return `<p class="side-msg">Survole ou verrouille un champion : ses builds OP.GG s'affichent ici, un par style de jeu.</p>`;
 }
 
 /** Les builds proposés, en lignes compactes sous le portrait (touches 1 à 3). */
@@ -476,7 +476,6 @@ function variantListHtml(variants, sel, cs, enter) {
   const applied = state.applied;
   const flashKey = state.settings.flashKey;
   const rows = variants.map((v, i) => {
-    const ks = perk(v.perks[0]);
     const core = (v.blocks.find((x) => x.key === "core") || v.blocks.find((x) => /^Core/.test(x.type)))?.items || [];
     const boots = (v.blocks.find((x) => x.key === "boots") || v.blocks.find((x) => /^Bottes/.test(x.type)))?.items?.[0];
     const tags = [...(v.tags || []).map((t) => `<span class="tag${t === "Le plus joué" ? " alt" : t.startsWith("Contre ") ? " vs" : t.startsWith("Atypique") ? " atypical" : ""}">${esc(t)}</span>`),
@@ -487,7 +486,7 @@ function variantListHtml(variants, sel, cs, enter) {
     const spells = orient(v.spells, flashKey).map((s) => img("spell", s, "icon", tipAttr("spell", s))).join("");
     return `<button type="button" class="vrow${i === sel ? " selected" : ""}${isApplied ? " applied" : ""}" data-variant="${i}" aria-pressed="${i === sel}">
       <span class="vrow-key">${img("perk", v.perks[0], "keystone", tipAttr("perk", v.perks[0]))}<span class="vrow-n num">${i + 1}</span></span>
-      <span class="vrow-txt"><span class="vname">${esc(ks?.name || "Runes")}</span>
+      <span class="vrow-txt"><span class="vname">${esc(variantName(v))}</span>
         <span class="vtrees">${img("perk", v.primaryStyle, "")}${esc(style(v.primaryStyle)?.name || "")}<span>·</span>${img("perk", v.subStyle, "")}${esc(style(v.subStyle)?.name || "")}</span></span>
       <span class="vwr num"><strong class="${wrClass(v.winrate)}">${pct(v.winrate)}</strong><span>${int(v.games)} parties</span></span>
       <span class="tags">${tags}</span>
@@ -506,7 +505,7 @@ function gameBuildHtml(b, v) {
       <div class="gb-head"><h3>Build appliqué</h3><span class="gb-spells">${sp.map((s) => img("spell", s, "icon", tipAttr("spell", s))).join("")}</span></div>
       ${runesHtml(v).replace("<h3>Runes</h3>", "")}</div>
     <div class="panel game-build">${itemsHtml(v)}</div>
-    ${skills.length ? `<div class="panel game-build">${skillsHtml(skills)}</div>` : ""}`;
+    ${skills.length ? `<div class="panel game-build">${skillsHtml(skills, v.details?.skillsShared)}</div>` : ""}`;
 }
 
 /** En jeu : une ligne par poste, mon joueur à gauche et son adversaire en face ; ma lane est détaillée dessous. */
@@ -561,15 +560,15 @@ function laneSideHtml(p, enemy) {
 function detailHtml(b, v, cs) {
   const skills = v.details?.skills || b.details?.skills || [];
   return `<div class="detail"><div class="panel">${runesHtml(v)}</div><div class="panel">${itemsHtml(v)}</div></div>
-    <div class="detail detail-2"><div class="panel">${spellsHtml(b, v, cs)}</div>${skills.length ? `<div class="panel">${skillsHtml(skills)}</div>` : ""}</div>`;
+    <div class="detail detail-2"><div class="panel">${spellsHtml(b, v, cs)}</div>${skills.length ? `<div class="panel">${skillsHtml(skills, v.details?.skillsShared)}</div>` : ""}</div>`;
 }
 
-function skillsHtml(order) {
+function skillsHtml(order, shared = false) {
   const main = ["Q", "W", "E"].map((k) => [k, order.filter((s) => s === k).length])
     .sort((a, b) => b[1] - a[1]).map(([k]) => k).join(" › ");
   const rows = ["Q", "W", "E", "R"].map((k) => `<span class="sk-key">${k}</span>` + order.slice(0, 18)
     .map((s, i) => `<span class="sk${s === k ? (k === "R" ? " on r" : " on") : ""}">${s === k ? i + 1 : ""}</span>`).join("")).join("");
-  return `<h3>Compétences <span class="h3-note">${main}</span></h3>
+  return `<h3>Compétences <span class="h3-note">${main}${shared ? " · ordre le plus joué, tous styles confondus" : ""}</span></h3>
     <div class="skills" style="--n:${Math.min(order.length, 18)}">${rows}</div>`;
 }
 
@@ -664,7 +663,7 @@ function noBuildHtml(cur) {
   const title = `${esc(c?.name || cur.champion)}${cur.role ? " " + (ROLE_LABEL[cur.role] || "") : ""}`;
   if (cur.fetching) {
     return `<div class="empty" style="min-height: 280px"><div class="empty-inner"><h2>Récupération du build ${title}…</h2>
-      <p>OP.GG répond en une ou deux secondes. Le build est ensuite gardé pour la journée.</p></div></div>`;
+      <p>OP.GG répond en quelques secondes. Le build est ensuite gardé pour la journée.</p></div></div>`;
   }
   return `<div class="empty" style="min-height: 280px"><div class="empty-inner">
     <h2>Pas de build pour ${title}</h2>
@@ -686,7 +685,6 @@ function buildHtml(cur, b, cs, enter, ctx = null) {
   const flashKey = state.settings.flashKey;
 
   const cards = variants.map((v, i) => {
-    const ks = perk(v.perks[0]);
     const core = (v.blocks.find((x) => x.key === "core") || v.blocks.find((x) => /^Core/.test(x.type)))?.items || [];
     const boots = (v.blocks.find((x) => x.key === "boots") || v.blocks.find((x) => /^Bottes/.test(x.type)))?.items?.[0];
     const sp = orient(v.spells, flashKey);
@@ -700,7 +698,7 @@ function buildHtml(cur, b, cs, enter, ctx = null) {
       <div class="vin">
         <div class="vhead">
           ${img("perk", v.perks[0], "keystone", tipAttr("perk", v.perks[0]))}
-          <div><div class="vname">${esc(ks?.name || "Runes")}</div>
+          <div><div class="vname">${esc(variantName(v))}</div>
             <div class="vtrees">${img("perk", v.primaryStyle, "")}${esc(style(v.primaryStyle)?.name || "")}<span>·</span>${img("perk", v.subStyle, "")}${esc(style(v.subStyle)?.name || "")}</div></div>
           <div class="vwr num"><strong class="${wrClass(v.winrate)}">${pct(v.winrate)}</strong><span>winrate</span></div>
         </div>
@@ -714,12 +712,12 @@ function buildHtml(cur, b, cs, enter, ctx = null) {
   }).join("");
 
   const v = variants[sel];
-  const note = ctx ? `<div class="preview-note">Aperçu depuis les builds en cache : ta sélection de champion en cours n'est pas modifiée.</div>`
+  const note = ctx ? `<div class="preview-note">Aperçu : ta sélection de champion en cours n'est pas modifiée.</div>`
     : cs ? appliedBarHtml(applied, variants)
     : `<div class="preview-note">Aperçu : ce build s'appliquera pendant la sélection des champions${state.settings.autoApply ? " (automatiquement)" : ""}.</div>`;
   return `${note}
     <section class="section"><div class="section-head"><h2 class="section-title">Propositions de build</h2>
-      <span class="section-note">Triées par winrate · touches 1 à ${variants.length} pour choisir</span></div>
+      <span class="section-note">${variants.some((x) => x.styleLabel) ? "Un build par style de jeu" : "Le build le plus joué"} · touches 1 à ${variants.length} pour choisir</span></div>
       <div class="variants${enter ? " enter" : ""}">${cards}</div></section>
     <div class="detail">
       <div class="panel">${runesHtml(v)}</div>
@@ -799,21 +797,42 @@ function spellsHtml(b, v, cs, ctx = null) {
 /* ------------------------------------------------------------------ bibliothèque */
 async function loadLibrary() {
   try {
-    library = await (await fetch("/api/library")).json();
-  } catch { library = []; }
+    const r = await fetch("/api/library");
+    if (r.ok) library = await r.json();
+  } catch { /* la liste précédente reste affichée */ }
   renderLibrary();
   render();  // le compteur « builds en cache » de l'écran d'attente en dépend
 }
 
-/* Un build de la bibliothèque s'ouvre ici, dans la bibliothèque : il ne remplace jamais le champ select. */
-let libDetail = null;  // { cur, variant }
+/* Un champion de la bibliothèque s'ouvre ici, dans la bibliothèque : il ne remplace jamais le champ select. */
+let libDetail = null;  // { cur, variant, loading }
+let libRequest = 0;  // seule la dernière demande s'affiche
 
-async function openLibraryBuild(championId, role) {
+async function openLibraryBuild(championId, role, { variant = 0, refresh = false } = {}) {
+  const request = ++libRequest;
+  const row = library.champions.find((c) => c.championId === championId);
+  const known = libDetail?.cur.championId === championId ? libDetail.cur : null;
+  const kept = refresh && known ? known.build : null;  // pendant l'actualisation, le build affiché reste visible
+  const roles = known?.roles || [...(row?.roles || []), "aram"];
+  libDetail = { variant, loading: true, cur: { championId, champion: row?.champion || champ(championId)?.name, role: role || roles[0],
+    roles, assigned: "", build: kept, fetching: true } };
+  renderLibraryDetail(!kept);
+  let cur = null;
   try {
-    const r = await (await fetch(`/api/peek?championId=${championId}&role=${encodeURIComponent(role || "")}`)).json();
-    libDetail = { cur: r.current, variant: 0 };
-  } catch { toast("warn", "Le serveur local ne répond pas."); return; }
-  renderLibraryDetail(true);
+    const r = await fetch(`/api/peek?championId=${championId}&role=${encodeURIComponent(role || "")}${refresh ? "&refresh=1" : ""}`);
+    if (r.ok) cur = (await r.json()).current;
+  } catch { /* message ci-dessous */ }
+  if (request !== libRequest || !libDetail) return;  // un autre champion, une autre position ou un retour entre-temps
+  if (!cur) {
+    toast("warn", "Le serveur local ne répond pas.");
+    libDetail.loading = libDetail.cur.fetching = false;
+  } else {
+    const n = cur.build ? variantsOf(cur.build).length : 0;
+    libDetail = { cur, variant: Math.min(libDetail.variant, Math.max(0, n - 1)), loading: false };
+    if (refresh) toast(cur.updated ? "ok" : "warn", cur.updated ? "Builds actualisés" : "OP.GG ne répond pas : les anciens builds sont gardés");
+    else if (cur.updated === false && cur.build) toast("warn", "OP.GG ne répond pas : dernier build connu affiché");
+  }
+  renderLibraryDetail(!refresh);
 }
 
 function renderLibraryDetail(enter = false) {
@@ -822,51 +841,129 @@ function renderLibraryDetail(enter = false) {
   $("#lib-head").hidden = open;
   $("#lib-table").hidden = open;
   if (!open) return;
-  const { cur } = libDetail;
+  const { cur, loading } = libDetail;
   const b = cur.build;
-  $("#lib-detail").innerHTML = `<button type="button" class="btn ghost lib-back" data-libback>← Builds en cache</button>
+  $("#lib-detail").innerHTML = `<div class="lib-bar"><button type="button" class="btn ghost" data-libback>← Tous les champions</button>
+      <button type="button" class="btn" data-librefresh${loading ? " disabled" : ""}>${loading ? "Récupération…" : "Actualiser les builds"}</button></div>
     ${heroHtml(cur, null, true)}${b ? buildHtml(cur, b, null, enter, libDetail) : noBuildHtml(cur)}`;
 }
 
+/** Une ligne par champion ; le filtre garde ceux qui se jouent vraiment dans la position choisie. */
 function renderLibrary() {
-  const q = $("#lib-search").value.trim().toLowerCase();
-  const rows = library
-    .filter((r) => !libRole || r.role === libRole)
-    .filter((r) => !q || (champ(r.championId)?.name || r.champion).toLowerCase().includes(q))
-    .sort((a, b) => (champ(a.championId)?.name || a.champion).localeCompare(champ(b.championId)?.name || b.champion, "fr"));
-  const now = new Date();  // date locale (comme le serveur), pas UTC : sinon tout paraît périmé après minuit
-  const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
-  $("#lib-sub").textContent = library.length
-    ? `${library.length} builds · patch ${library[0].patch} · clique sur une ligne pour voir les propositions`
-    : "Aucun build pour l'instant : ils s'ajoutent quand tu choisis un champion en champ select, ou télécharge-les tous dans Réglages.";
-  $("#lib-roles").innerHTML = LIB_ROLES.map((r) => `<button type="button" class="chip" data-librole="${r}" aria-pressed="${libRole === r}" title="${ROLE_LABEL[r]}" aria-label="${ROLE_LABEL[r]}">${roleIcon(r)}</button>`).join("");
-  const header = `<div class="lib-row header"><span></span><span>Champion</span><span>Rôle</span><span>Winrate</span><span>Parties</span><span>Builds</span><span>Mis à jour</span></div>`;
-  $("#lib-table").innerHTML = header + rows.map((r) => `
-    <button type="button" class="lib-row" data-open="${r.championId}" data-role="${r.role}">
+  const plain = (t) => t.normalize("NFD").replace(/[^\p{L}\p{N}]/gu, "").toLowerCase();  // « kaisa » trouve Kai'Sa
+  const q = plain($("#lib-search").value);
+  const name = (r) => champ(r.championId)?.name || r.name;
+  const rows = library.champions
+    .filter((r) => !libRole || r.roles.includes(libRole))
+    .filter((r) => !q || plain(name(r)).includes(q))
+    .sort((a, b) => name(a).localeCompare(name(b), "fr"));
+  $("#lib-sub").textContent = library.champions.length
+    ? `${rows.length} champion${rows.length > 1 ? "s" : ""} · clique sur un champion pour voir ses builds`
+    : "La liste arrive dès que les données du jeu sont téléchargées.";
+  setHtml($("#lib-roles"), `<button type="button" class="chip all" data-librole="" aria-pressed="${!libRole}">Tous les champions</button>`
+    + ROLE_ORDER.map((r) => `<button type="button" class="chip" data-librole="${r}" aria-pressed="${libRole === r}" title="${ROLE_LABEL[r]}" aria-label="${ROLE_LABEL[r]}">${roleIcon(r)}</button>`).join(""));
+  const header = `<div class="lib-row header"><span></span><span>Champion</span><span>Positions</span></div>`;
+  setHtml($("#lib-table"), header + (rows.map((r) => `
+    <button type="button" class="lib-row" data-open="${r.championId}">
       ${img("champion", r.championId)}
-      <span class="lib-name">${esc(champ(r.championId)?.name || r.champion)}</span>
-      <span class="lib-role">${roleIcon(r.role)}${r.roleLabel}</span>
-      <span class="lib-wr num ${wrClass(r.winrate)}">${pct(r.winrate)}</span>
-      <span class="lib-dim num">${int(r.games)}</span>
-      <span class="lib-key">${img("perk", r.keystone, "", tipAttr("perk", r.keystone))}<span class="lib-dim num">×${r.variants}</span></span>
-      <span class="lib-dim ${r.fetchedAt !== today ? "stale" : ""}">${day(r.fetchedAt)}</span>
-    </button>`).join("");
+      <span class="lib-name">${esc(name(r))}</span>
+      <span class="lib-roles">${r.roles.map((x) => `<span class="lib-role">${roleIcon(x)}${ROLE_LABEL[x]}</span>`).join("")}</span>
+    </button>`).join("") || (library.champions.length ? `<p class="lib-none">Aucun champion ne correspond.</p>` : "")));
 }
 
-function setView(v) {
-  const wasLibrary = view === "library";  // un second clic sur « Builds » revient à la liste
+/* ------------------------------------------------------------------ navigation (précédent / suivant) */
+/* Chaque écran ouvert est une entrée de l'historique du navigateur : boutons de la barre de titre, Alt + flèches et
+   boutons latéraux de la souris passent tous par lui. Les filtres et le défilement sont notés dans l'entrée quittée. */
+let navIndex = 0;
+let navMax = 0;
+
+function snapshot() {
+  return { index: navIndex, view, libRole, query: $("#lib-search").value, scroll: $(".main").scrollTop,
+    detail: libDetail && { championId: libDetail.cur.championId, role: libDetail.cur.role, variant: libDetail.variant } };
+}
+
+function saveEntry() { history.replaceState(snapshot(), ""); }
+
+/** `change` modifie l'écran ; l'écran quitté est mémorisé, le nouveau devient une entrée de l'historique. */
+function navigate(change) {
+  saveEntry();
+  change();
+  navIndex += 1;
+  navMax = navIndex;
+  history.pushState(snapshot(), "");
+  $(".main").scrollTop = 0;
+  renderNav();
+}
+
+function renderNav() {
+  $("#nav-back").disabled = navIndex <= 0;
+  $("#nav-forward").disabled = navIndex >= navMax;
+}
+
+function restore(entry) {
+  navIndex = entry.index;
+  libRole = entry.libRole;
+  $("#lib-search").value = entry.query;
+  showView(entry.view);
+  if (entry.view === "library") {
+    const d = entry.detail;
+    if (!d) closeLibraryDetail();
+    else if (libDetail?.cur.championId !== d.championId || libDetail.cur.role !== d.role) openLibraryBuild(d.championId, d.role, { variant: d.variant });
+    else { libDetail.variant = d.variant; renderLibraryDetail(); }
+    renderLibrary();
+  }
+  $(".main").scrollTop = entry.scroll;
+  renderNav();
+}
+
+let leaving = null;  // l'écran quitté par précédent/suivant n'est plus l'entrée courante quand popstate arrive
+window.addEventListener("popstate", (e) => { leaving = null; if (e.state) restore(e.state); });
+function go(step) {
+  const target = navIndex + step;
+  if (leaving !== null || target < 0 || target > navMax) return;
+  saveEntry();
+  leaving = target;
+  history.go(step);
+}
+
+$("#nav-back").addEventListener("click", () => go(-1));
+$("#nav-forward").addEventListener("click", () => go(1));
+// Boutons latéraux de la souris : preventDefault évite que la fenêtre navigue aussi de son côté.
+for (const type of ["mousedown", "mouseup", "auxclick"]) {
+  window.addEventListener(type, (e) => {
+    if (e.button !== 3 && e.button !== 4) return;
+    e.preventDefault();
+    if (type === "mouseup") go(e.button === 3 ? -1 : 1);
+  });
+}
+
+function closeLibraryDetail() {
+  libRequest += 1;  // une réponse en route ne doit pas rouvrir la fiche
+  libDetail = null;
+  renderLibraryDetail();
+}
+
+function showView(v) {
   view = v;
   $("#view-live").hidden = v !== "live";
   $("#view-library").hidden = v !== "library";
   $("#view-settings").hidden = v !== "settings";
   document.querySelectorAll(".rail-btn").forEach((b) => b.classList.toggle("active", b.dataset.view === v));
-  if (v === "library") { if (wasLibrary) libDetail = null; renderLibraryDetail(); loadLibrary(); }
-  else render();
+  if (v !== "library") render();
+}
+
+function setView(v) {
+  if (v === view && !(v === "library" && libDetail)) return;
+  navigate(() => {
+    if (v === "library" && view === "library") closeLibraryDetail();  // un second clic sur « Builds » revient à la liste
+    showView(v);
+    if (v === "library") { renderLibraryDetail(); loadLibrary(); }
+  });
 }
 
 /* ------------------------------------------------------------------ interactions */
 document.addEventListener("click", async (e) => {
-  const t = e.target.closest("[data-variant],[data-spells],[data-role],[data-goto],[data-open],[data-view],[data-librole],[data-key],[data-opponent],[data-preview],[data-ban],[data-libback]");
+  const t = e.target.closest("[data-variant],[data-spells],[data-role],[data-goto],[data-open],[data-view],[data-librole],[data-key],[data-opponent],[data-preview],[data-ban],[data-libback],[data-librefresh]");
   if (!t) return;
   if (t.dataset.ban) {
     post("/api/ban", { championId: Number(t.dataset.ban) });
@@ -875,10 +972,11 @@ document.addEventListener("click", async (e) => {
   } else if (t.dataset.opponent) {
     post("/api/opponent", { championId: Number(t.dataset.opponent) });
   } else if (t.dataset.open) {
-    openLibraryBuild(Number(t.dataset.open), t.dataset.role);
+    navigate(() => { const id = Number(t.dataset.open); openLibraryBuild(id, libRole || library.champions.find((c) => c.championId === id)?.main); });
   } else if (t.dataset.libback !== undefined) {
-    libDetail = null;
-    renderLibraryDetail();
+    navigate(closeLibraryDetail);
+  } else if (t.dataset.librefresh !== undefined) {
+    openLibraryBuild(libDetail.cur.championId, libDetail.cur.role, { variant: libDetail.variant, refresh: true });
   } else if (t.dataset.variant !== undefined) {
     if (view === "library" && libDetail) { libDetail.variant = Number(t.dataset.variant); renderLibraryDetail(); }
     else choose(Number(t.dataset.variant));
@@ -886,13 +984,13 @@ document.addEventListener("click", async (e) => {
     post("/api/spells", { option: Number(t.dataset.spells) });
   } else if (t.dataset.role && t.classList.contains("role-tab")) {
     if (t.getAttribute("aria-pressed") === "true") return;
-    if (view === "library" && libDetail) openLibraryBuild(libDetail.cur.championId, t.dataset.role);
+    if (view === "library" && libDetail) navigate(() => { openLibraryBuild(libDetail.cur.championId, t.dataset.role); });
     else post("/api/open", { championId: state.current.championId, role: t.dataset.role });
   } else if (t.dataset.goto) {
     setView(t.dataset.goto);
   } else if (t.dataset.view) {
     setView(t.dataset.view);
-  } else if (t.dataset.librole) {
+  } else if (t.dataset.librole !== undefined) {
     libRole = libRole === t.dataset.librole ? "" : t.dataset.librole;
     renderLibrary();
   } else if (t.dataset.key) {
@@ -908,6 +1006,11 @@ function choose(i) {
 }
 
 document.addEventListener("keydown", (e) => {
+  if (e.altKey && !e.ctrlKey && !e.metaKey && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
+    e.preventDefault();  // géré ici : la fenêtre de bureau peut avoir désactivé le raccourci du navigateur
+    if (!e.repeat) go(e.key === "ArrowLeft" ? -1 : 1);
+    return;
+  }
   // Raccourcis chiffrés : pas sur répétition, avec modificateur, dans un champ de saisie ou sous l'écran disco.
   if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
   if (e.target.closest?.("input, select, textarea, [contenteditable]")) return;
@@ -1052,6 +1155,7 @@ async function loadStatic() {
 }
 
 (async () => {
+  saveEntry();
   await loadStatic();
   connect();
   loadLibrary();

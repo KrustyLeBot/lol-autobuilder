@@ -104,6 +104,9 @@ class FakeSource:
             build.perks[0] = self.aram_perk
         return build
 
+    def fetch_styles(self, champion, role):
+        raise BuildSourceError("pages OP.GG absentes du test")
+
     def fetch_matchup(self, champion, role, opponent, insight=False):
         self.calls.append(f"matchup {champion} {opponent}")
         if self.fail:
@@ -504,7 +507,7 @@ def test_aram_champ_select_uses_the_aram_build(ctrl):
     assert cur["build"]["variants"][0]["tags"] == ["Build ARAM"]
     assert cur["build"]["itemSet"]["associatedMaps"] == [12]  # sinon absent de la boutique d'ARAM
     calls = ctrl.live.source.calls
-    assert "build Ahri aram" in calls and not any(c.startswith(("matchup", "roles", "build Ahri middle")) for c in calls)
+    assert "build Ahri aram" in calls and not any(c.startswith("matchup") for c in calls)
     assert ctrl.state["applied"]["auto"]
 
 

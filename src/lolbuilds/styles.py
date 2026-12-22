@@ -1,0 +1,173 @@
+"""Split a champion's popular builds into play styles (on-hit, lethality, crit, AP...).
+
+OP.GG lists the most played item builds and the most played rune pages separately, never which page goes with which
+items. Taking the first of each list mixes two builds (Varus in ARAM: lethality runes with on-hit items). Here item
+builds are grouped by style from their Data Dragon tags, then each style gets a rune page whose keystone suits it.
+"""
+
+from __future__ import annotations
+
+from collections import Counter
+from collections.abc import Callable, Iterable, Sequence
+from dataclasses import dataclass, field
+from typing import Any
+
+from .ddragon import ItemCatalog, ItemInfo
+
+ONHIT, CRIT, LETHALITY, AP, TANK, FIGHTER, SUPPORT = "onhit", "crit", "lethality", "ap", "tank", "fighter", "support"
+
+STYLE_LABELS = {ONHIT: "On-hit", CRIT: "Critique", LETHALITY: "Létalité", AP: "AP", TANK: "Tank",
+                FIGHTER: "Combattant", SUPPORT: "Soutien"}
+
+MIN_STYLE_PICK = 0.05  # a style is offered when its builds make up at least 5 % of the champion's games
+MIN_STYLE_GAMES = 5  # ARAM samples of complete builds are tiny (tens of games)
+SMALL_SAMPLE = 100  # below: flagged as a small sample in the UI
+MIN_PAGE_PICK = 0.10  # a rune page competes on winrate from 10 % of the games...
+CLEAR_WINRATE_GAP = 0.02  # ...and replaces the most played one when it wins 2 points more
+
+COLLECTOR = 6676
+
+# Keystones that suit each style.
+KEYSTONES = {
+    ONHIT: {8005, 8008, 8010, 8021, 9923},  # Press the Attack, Lethal Tempo, Conqueror, Fleet Footwork, Hail of Blades
+    CRIT: {8005, 8008, 8010, 8021, 9923, 8128, 8360, 8369},
+    LETHALITY: {8112, 8128, 9923, 8229, 8369, 8230, 8351, 8010, 8021},
+    AP: {8112, 8128, 8229, 8214, 8230, 8369, 8351, 8010, 8021, 8360},
+    TANK: {8437, 8439, 8465, 8351, 8230, 8229},
+    FIGHTER: {8010, 8005, 8008, 8021, 8437, 8230, 8369, 8439, 9923},
+    SUPPORT: {8214, 8465, 8351, 8229, 8360, 8439},
+}
+BOOTS = {
+    ONHIT: {3006, 3008}, CRIT: {3006, 3008}, LETHALITY: {3158}, AP: {3020, 3158},
+    TANK: {3047, 3111, 3158, 3009}, FIGHTER: {3047, 3111, 3006, 3158, 3008}, SUPPORT: {3158, 3009, 3111, 3020},
+}
+
+
+# Items whose tags are misleading.
+ITEM_STYLES = {
+    3071: {FIGHTER},  # Black Cleaver (armor penetration, but a fighter item)
+    3814: {LETHALITY},  # Edge of Night (gives health)
+    6657: {AP},  # Rod of Ages (mana regeneration)
+    3039: {TANK},  # Atma's Reckoning
+}
+
+
+def item_styles(info: ItemInfo | None) -> set[str]:
+    """Styles an item belongs to; hybrid items count for several, neutral ones (Manamune) for none.
+
+    The `OnHit` tag is too broad to be used alone (Trinity Force, Essence Reaver and Manamune have it)."""
+    if not info:
+        return set()
+    if info.id in ITEM_STYLES:
+        return ITEM_STYLES[info.id]
+    t = info.tags
+    if "SpellDamage" in t and not {"Damage", "AttackSpeed"} <= t:  # Guinsoo and Statikk also give AP
+        return {SUPPORT} if "ManaRegen" in t and "Mana" not in t else {AP}
+    if "CriticalStrike" in t:
+        return {CRIT, LETHALITY} if info.id == COLLECTOR else {CRIT}
+    if "Damage" in t and "Health" in t:
+        return {FIGHTER}
+    if "AttackSpeed" in t:
+        return {ONHIT} if t & {"Damage", "OnHit"} else {SUPPORT}
+    if "ArmorPenetration" in t:
+        return {LETHALITY}
+    if "Damage" in t:
+        return set() if "Mana" in t else {FIGHTER}
+    if "ManaRegen" in t:
+        return {SUPPORT}
+    return {TANK} if t & {"Health", "Armor", "SpellBlock"} else set()
+
+
+def build_style(ids: Iterable[int], items: ItemCatalog) -> str | None:
+    """Dominant style of an item build. An item shared by n styles weighs 1/n for each."""
+    score: Counter[str] = Counter()
+    for iid in ids:
+        styles = item_styles(items.find(iid))
+        for s in styles:
+            score[s] += 1 / len(styles)  # type: ignore[assignment]
+    return max(STYLE_LABELS, key=lambda s: score[s]) if score else None
+
+
+@dataclass
+class StyleGroup:
+    style: str
+    builds: list[dict[str, Any]] = field(default_factory=list)  # most played first
+    games: int = 0
+    wins: float = 0.0
+    pick_rate: float = 0.0
+
+    @property
+    def winrate(self) -> float:
+        return round(self.wins / self.games, 4) if self.games else 0.0
+
+
+def completed_ids(build: dict[str, Any], items: ItemCatalog) -> list[int]:
+    """OP.GG sometimes counts a component (Serrated Dirk, Tear) as the first item: keep finished items only."""
+    return [i for i in build.get("ids") or [] if (info := items.find(i)) and info.completed and not info.boots]
+
+
+def group_builds(builds: Sequence[dict[str, Any]], items: ItemCatalog) -> list[StyleGroup]:
+    """Styles that are really played, most played first. `builds`: {ids, play, win, pick_rate}."""
+    groups: dict[str, StyleGroup] = {}
+    for b in sorted(builds, key=lambda b: b["play"], reverse=True):
+        ids = completed_ids(b, items)
+        style = build_style(ids, items)
+        if len(ids) < 2 or not style:
+            continue
+        g = groups.setdefault(style, StyleGroup(style))
+        g.builds.append({**b, "ids": ids})
+        g.games += b["play"]
+        g.wins += b["win"]
+        g.pick_rate += b["pick_rate"]
+    # A complete three-item build beats a two-item one cut by the component filter.
+    for g in groups.values():
+        g.builds.sort(key=lambda b: (len(b["ids"]) >= 3, b["play"]), reverse=True)
+    ranked = sorted(groups.values(), key=lambda g: g.games, reverse=True)
+    return [g for i, g in enumerate(ranked)
+            if i == 0 or (g.pick_rate >= MIN_STYLE_PICK and g.games >= MIN_STYLE_GAMES)]
+
+
+def rune_page(style: str, pages: Sequence[dict[str, Any]]) -> dict[str, Any] | None:
+    """Page for a style: the most played one that suits it, unless another popular one wins clearly more; if none suits,
+    the champion's most played page. `pages`: {perks, primary, sub, play, win, pick_rate}."""
+    if not pages:
+        return None
+    suited = [p for p in pages if p["perks"][0] in KEYSTONES[style]]
+    best = max(suited or pages, key=lambda p: p["play"])
+    for p in suited:
+        if p["pick_rate"] >= MIN_PAGE_PICK and _winrate(p) >= _winrate(best) + CLEAR_WINRATE_GAP:
+            best = p
+    return best
+
+
+def _winrate(row: dict[str, Any]) -> float:
+    return row["win"] / row["play"] if row["play"] else 0.0
+
+
+def boots_for(style: str, boots: Sequence[dict[str, Any]]) -> dict[str, Any] | None:
+    suited = [b for b in boots if set(b["ids"]) <= BOOTS[style]]
+    return max(suited or boots, key=lambda b: b["play"], default=None)
+
+
+def starter_for(style: str, starters: Sequence[dict[str, Any]], items: ItemCatalog, aram: bool) -> dict[str, Any] | None:
+    """Most played start. In ARAM it already holds components: one that leads to the style is preferred."""
+    suits: dict[str, Callable[[frozenset[str]], bool]] = {
+        ONHIT: lambda t: "AttackSpeed" in t,
+        CRIT: lambda t: bool(t & {"CriticalStrike", "AttackSpeed"}),
+        LETHALITY: lambda t: "ArmorPenetration" in t,
+        AP: lambda t: "SpellDamage" in t,
+        TANK: lambda t: bool(t & {"Health", "Armor", "SpellBlock"}),
+    }
+    if aram and style in suits:
+        fits = [s for s in starters if s["play"] >= MIN_STYLE_GAMES and any((info := items.find(i)) and suits[style](info.tags) for i in s["ids"])]
+        if fits:
+            return max(fits, key=lambda s: s["play"])
+    return max(starters, key=lambda s: s["play"], default=None)
+
+
+def situational_for(group: StyleGroup, singles: Sequence[dict[str, Any]], items: ItemCatalog) -> list[int]:
+    """Other items of the same style: those of its other builds first, then the most played single items."""
+    pool = [i for b in group.builds[1:] for i in b["ids"]]
+    pool += [s["ids"][0] for s in sorted(singles, key=lambda s: s["play"], reverse=True)
+             if s["ids"] and group.style in item_styles(items.find(s["ids"][0]))]
+    return [i for i in dict.fromkeys(pool) if (info := items.find(i)) and info.completed and not info.boots]

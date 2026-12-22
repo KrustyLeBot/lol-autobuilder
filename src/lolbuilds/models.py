@@ -37,6 +37,8 @@ class Build:
     variants: list[dict[str, Any]] = field(default_factory=list)
     # Paires de sorts proposées au choix : [{"spells": [14, 4], "games", "winrate", "pick_rate"}]
     spell_options: list[dict[str, Any]] = field(default_factory=list)
+    # ISO date of the last successful split into play styles ("" = the single OP.GG build only).
+    styled_at: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)

@@ -29,12 +29,13 @@ from typing import Any
 
 import httpx
 
-from .. import ARAM, AUTO_PREFIX, ROLE_LABELS
+from .. import ARAM, AUTO_PREFIX, ROLE_LABELS, styles
 from ..aggregation import CONSUMABLES
 from ..config import OpggSettings
 from ..ddragon import ChampionCatalog, ItemCatalog, StaticData
 from ..models import Build, Target
 from .base import BuildSource, BuildSourceError, InsufficientDataError, SourceUnavailableError
+from .opgg_pages import OpggPages, parse_items, parse_runes
 
 log = logging.getLogger(__name__)
 
@@ -391,6 +392,61 @@ def aram_from_classic(build: Build) -> Build:
                                source=f"{build.source}-{build.role}", fetched_at=build.fetched_at)
 
 
+def styled_variants(data: dict[str, Any], base: Build, items: ItemCatalog, tag: str) -> list[dict[str, Any]]:
+    """One coherent proposal per play style, from the lists read by `OpggSource.fetch_styles`.
+
+    Spells and skill order only exist for the champion as a whole in this role: they come from `base`."""
+    groups = styles.group_builds(data["builds"], items)
+    flat = base.variants[0] if base.variants else {}
+    spells = (flat.get("details") or base.details or {}).get("spells") or {}
+    skills = (flat.get("details") or base.details or {}).get("skills") or []
+    variants = []
+    for group in groups:
+        page = styles.rune_page(group.style, data["pages"])
+        if not page:
+            continue
+        runes = {"primary_page_id": page["primary"], "secondary_page_id": page["sub"], "primary_rune_ids": page["perks"],
+                 "play": page["play"], "win": page["win"], "pick_rate": page["pick_rate"]}
+        v = _variant(runes, {"ids": base.spells}, starter=styles.starter_for(group.style, data["starters"], items, base.role == ARAM),
+                     core=group.builds[0], boots=styles.boots_for(group.style, data["boots"]),
+                     situational=styles.situational_for(group, data["singles"], items), skills=skills, tags=[tag])
+        if base.role == ARAM:
+            v["blocks"] = _aram_blocks(v["blocks"], items)
+        v["details"]["spells"] = spells or None
+        v["details"]["runes"]["fallback"] = group.games < styles.SMALL_SAMPLE
+        v["details"]["skillsShared"] = len(groups) > 1
+        # Runes are shared by several styles: the figures shown are those of the style's item builds.
+        v.update(style=group.style, styleLabel=styles.STYLE_LABELS[group.style], games=group.games,
+                 winrate=group.winrate, pick_rate=round(group.pick_rate, 4))
+        variants.append(v)
+    return variants
+
+
+def _aram_blocks(blocks: list[dict[str, Any]], items: ItemCatalog) -> list[dict[str, Any]]:
+    """Item blocks limited to what the Howling Abyss shop sells."""
+    result = []
+    for block in blocks:
+        kept = [{**it, "id": str(i)} for it in block["items"] if (i := items.for_aram(int(it["id"])))]
+        if kept:
+            result.append({**block, "items": kept})
+    return result
+
+
+def lane_variant_for_aram(variant: dict[str, Any], items: ItemCatalog, spells: list[int]) -> dict[str, Any]:
+    """A lane proposal offered in ARAM: ARAM spells and shop, no lane start (Doran's items)."""
+    blocks = [b for b in variant["blocks"] if b.get("key") != "starter"]
+    return {**variant, "blocks": _aram_blocks(blocks, items), "spells": list(spells),
+            "details": {**variant["details"], "starter": None, "spells": None}}
+
+
+def with_variants(build: Build, variants: list[dict[str, Any]]) -> Build:
+    """Copy of `build` offering `variants`, the first one being the flat build."""
+    first = variants[0]
+    return dataclasses.replace(build, primaryStyle=first["primaryStyle"], subStyle=first["subStyle"], perks=list(first["perks"]),
+                               spells=list(first["spells"]), itemSet={**build.itemSet, "blocks": first["blocks"]},
+                               details=first["details"], variants=variants)
+
+
 MATCHUP_MIN_PICK = 0.05
 MATCHUP_MIN_GAMES = 50
 
@@ -511,9 +567,11 @@ def _guarded(fn):
 class OpggSource(BuildSource):
     name = "opgg"
 
-    def __init__(self, static: StaticData, settings: OpggSettings, client: OpggClient | None = None) -> None:
+    def __init__(self, static: StaticData, settings: OpggSettings, client: OpggClient | None = None,
+                 pages: OpggPages | None = None) -> None:
         self.static = static
         self.settings = settings
+        self.pages = pages or OpggPages(settings.request_interval)
         self.client = client or OpggClient(settings.request_interval)
         self._roles: dict[str, dict[str, float]] | None = None
         self._roles_date = ""
@@ -576,6 +634,24 @@ class OpggSource(BuildSource):
         analysis = self.client.call("lol_get_champion_analysis", args)
         return build_from_analysis(analysis, champion=champion, champion_id=champion_id, role=role,
                                    patch=self.static.patch)
+
+    @_guarded
+    def fetch_styles(self, champion: str, role: str) -> dict[str, Any]:
+        """Popular item builds, boots, starts, single items and rune pages of a champion in a role (or ARAM): two pages."""
+        slug = champion.lower()  # OP.GG uses the lowercase Data Dragon id
+        params: dict[str, str] = {}
+        if role == ARAM:
+            path = f"modes/aram/{slug}/{{}}"
+        else:
+            path = f"champions/{slug}/{{}}/{TO_OPGG[role]}"
+            if self.settings.tier:
+                params["tier"] = self.settings.tier
+        data: dict[str, Any] = parse_items(self.pages.get(path.format("items"), params), self.static.items.is_any_boots)
+        for rows in data.values():
+            for row in rows:
+                row["ids"] = [self.static.items.canonical(i) for i in row["ids"]]
+        data["pages"] = parse_runes(self.pages.get(path.format("runes"), params))
+        return data
 
     def _fetch_aram(self, champion: str) -> Build:
         """Build ARAM ; si OP.GG n'a pas de stats d'ARAM pour ce champion, son build classé le plus joué (rôle
@@ -651,3 +727,4 @@ class OpggSource(BuildSource):
 
     def close(self) -> None:
         self.client.close()
+        self.pages.close()

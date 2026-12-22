@@ -24,7 +24,7 @@ from itertools import permutations
 from pathlib import Path
 from typing import Any
 
-from . import ROLES
+from . import ARAM, ROLE_LABELS, ROLES
 from .assets import AssetStore
 from .cache import BuildCache
 from .config import Config
@@ -32,7 +32,7 @@ from .ddragon import DataDragon, StaticData
 from .models import Build
 from .players import MATCH_FIELDS, PROFILE_FIELDS
 from .sources import BuildSourceError
-from .sources.opgg import OpggClient, OpggSource
+from .sources.opgg import OpggClient, OpggSource, lane_variant_for_aram, styled_variants, with_variants
 
 log = logging.getLogger(__name__)
 
@@ -40,6 +40,7 @@ log = logging.getLogger(__name__)
 # chacune sur sa propre session (le client n'est pas partagé entre threads).
 PLAYER_SESSIONS = 5
 PLAYER_TTL = 600.0  # secondes : un profil/une liste de parties ne reste pas en mémoire plus de 10 min
+MAX_ARAM_STYLES = 6
 STALE_RETRY = 300.0  # secondes entre deux tentatives quand OP.GG est tombé et qu'on sert les rôles de la veille
 
 
@@ -70,6 +71,8 @@ class LiveBuilds:
         self._matches: dict[tuple[str, str, str], tuple[float, Any]] = {}
         self._player_clients: queue.Queue[OpggClient] | None = None
         self._roles_date = ""
+        self._forced: set[tuple[str, str]] = set()  # builds to read again (refresh button)
+        self._styles_retry_at: dict[tuple[str, str], float] = {}  # OP.GG pages failed: no retry before this instant
         self._roles_retry_at = 0.0  # après un échec avec rôles périmés, on ne retente qu'après ce délai
 
     # ------------------------------------------------------------------ données statiques
@@ -149,7 +152,17 @@ class LiveBuilds:
 
     def champion_roles(self, champion: str) -> list[str]:
         """Rôles suivis pour le champion (même règle que le prefetch)."""
-        rates = self._roles_or_empty().get(champion) or {}
+        return self._played(self._roles_or_empty().get(champion) or {})
+
+    def all_champion_roles(self) -> dict[str, list[str]]:
+        """`champion_roles` of every champion, in one read."""
+        return {champ: self._played(rates) for champ, rates in self._roles_or_empty().items()}
+
+    def main_roles(self) -> dict[str, str]:
+        """Most played lane of every champion."""
+        return {champ: max(rates, key=rates.get) for champ, rates in self._roles_or_empty().items() if rates}
+
+    def _played(self, rates: dict[str, float]) -> list[str]:
         if not rates:
             return []
         main = max(rates, key=rates.get)
@@ -199,8 +212,9 @@ class LiveBuilds:
     def global_build(self, champion: str, role: str) -> Build | None:
         """Build du jour : cache s'il date d'aujourd'hui, sinon OP.GG (et l'ancien cache en secours)."""
         today = date.today()
-        if self.cache.is_fresh(champion, role, today):
+        if self._is_fresh(champion, role):
             return self.cache.load(champion, role)
+        self._forced.discard((champion, role))
         try:
             with self._lock:
                 build = self.source.fetch_build(champion, role)
@@ -211,6 +225,66 @@ class LiveBuilds:
         except Exception as exc:  # une réponse bizarre ne doit jamais perdre l'ancien cache
             log.warning("OP.GG : build %s %s indisponible (%s)", champion, role, exc)
             return self.cache.load(champion, role)
+
+    def is_styled(self, champion: str, role: str) -> bool:
+        """Today's build is cached with its play styles (or the split just failed: no new attempt for a while)."""
+        if not self._is_fresh(champion, role):
+            return False
+        build = self.cache.load(champion, role)
+        return bool(build and build.styled_at == date.today().isoformat()) \
+            or time.monotonic() < self._styles_retry_at.get((champion, role), 0.0)
+
+    def styled_build(self, champion: str, role: str) -> Build | None:
+        """Today's build with one proposal per play style. ARAM: the styles of its own statistics, then those of the
+        lanes the champion really plays. When OP.GG's pages can't be read, the single build is kept."""
+        build = self.global_build(champion, role)
+        if not build or self.is_styled(champion, role):
+            return build
+        today = date.today().isoformat()
+        if build.fetched_at != today:
+            return build  # OP.GG is down: the previous build, styles included
+        no_aram_stats = role == ARAM and build.source != "opgg"  # single build borrowed from a lane
+        variants: list[dict[str, Any]] = []
+        failed = False
+        if not no_aram_stats:
+            try:
+                with self._lock:
+                    data = self.source.fetch_styles(champion, role)
+                variants = styled_variants(data, build, self.static.items, f"Build {ROLE_LABELS[role]}")
+            except Exception as exc:  # an odd page must never lose the single build
+                log.warning("OP.GG : styles de %s %s indisponibles (%s)", champion, role, exc)
+                failed = True
+            variants = variants or list(build.variants)
+        if role == ARAM:
+            variants = self._with_lane_styles(champion, build, variants)
+        if failed:
+            self._styles_retry_at[(champion, role)] = time.monotonic() + STALE_RETRY
+        styled = with_variants(build, variants or build.variants) if variants or build.variants else build
+        styled.styled_at = "" if failed else today
+        self.cache.save(styled)
+        log.info("OP.GG : %s %s, %d propositions", champion, role, len(styled.variants))
+        return styled
+
+    def _with_lane_styles(self, champion: str, build: Build, own: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """`own` ARAM proposals plus the styles only played on the champion's lanes (Varus: AP comes from top)."""
+        result = list(own)
+        seen = {v.get("style") for v in own}
+        for lane in self.champion_roles(champion):
+            lane_build = self.styled_build(champion, lane)
+            for v in lane_build.variants if lane_build else []:
+                if v.get("style") and v["style"] not in seen and len(result) < MAX_ARAM_STYLES:
+                    seen.add(v["style"])
+                    result.append(lane_variant_for_aram(v, self.static.items, build.spells))
+        return result
+
+    def request_refresh(self, champion: str) -> None:
+        """The next read of each build of the champion goes back to OP.GG, whatever its date."""
+        self._forced |= {(champion, r) for r in (*ROLES, ARAM)}
+        for key in [k for k in self._styles_retry_at if k[0] == champion]:
+            del self._styles_retry_at[key]
+
+    def _is_fresh(self, champion: str, role: str) -> bool:
+        return (champion, role) not in self._forced and self.cache.is_fresh(champion, role, date.today())
 
     def matchup(self, champion: str, role: str, opponent: str) -> list[dict[str, Any]]:
         """Propositions contre `opponent`, gardées pour la journée."""
