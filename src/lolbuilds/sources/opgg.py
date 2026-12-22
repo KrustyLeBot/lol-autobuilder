@@ -407,7 +407,10 @@ def styled_variants(data: dict[str, Any], base: Build, items: ItemCatalog, tag: 
             continue
         runes = {"primary_page_id": page["primary"], "secondary_page_id": page["sub"], "primary_rune_ids": page["perks"],
                  "play": page["play"], "win": page["win"], "pick_rate": page["pick_rate"]}
-        v = _variant(runes, {"ids": base.spells}, starter=styles.starter_for(group.style, data["starters"], items, base.role == ARAM),
+        starter = styles.starter_for(group.style, data["starters"], items, base.role == ARAM)
+        if base.role == "utility":
+            starter = styles.with_support_item(starter, items)
+        v = _variant(runes, {"ids": base.spells}, starter=starter,
                      core=group.builds[0], boots=styles.boots_for(group.style, data["boots"]),
                      situational=styles.situational_for(group, data["singles"], items), skills=skills, tags=[tag])
         if base.role == ARAM:

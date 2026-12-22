@@ -209,6 +209,23 @@ def test_item_styles():
     assert build_style([], items) is None
 
 
+def test_on_hit_options_leave_out_lethality_items():
+    from lolbuilds.styles import group_builds, situational_for
+
+    rows = [{"ids": ids, "play": n, "win": n // 2, "pick_rate": n / 50} for ids, n in
+            [([3087, 3124, 3302], 33), ([3153, 3085, 3124, 6676, 3042], 6)]]
+    group = group_builds(rows, catalog())[0]
+    assert group.style == "onhit" and situational_for(group, [], catalog()) == [3153, 3085, 3124]
+
+
+def test_support_start_includes_the_quest_item():
+    from lolbuilds.styles import with_support_item
+
+    items = ItemCatalog.from_ddragon({"data": {"3865": {"name": "World Atlas", "tags": ["GoldPer"], "gold": {"total": 400}}}})
+    assert with_support_item({"ids": [2003, 2003]}, items)["ids"] == [3865, 2003, 2003]
+    assert with_support_item({"ids": [2003]}, catalog())["ids"] == [2003]
+
+
 def test_pages_without_data_are_errors():
     with pytest.raises(BuildSourceError):
         parse_items("<html></html>", lambda i: False)

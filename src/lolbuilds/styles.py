@@ -26,6 +26,7 @@ MIN_PAGE_PICK = 0.10  # a rune page competes on winrate from 10 % of the games..
 CLEAR_WINRATE_GAP = 0.02  # ...and replaces the most played one when it wins 2 points more
 
 COLLECTOR = 6676
+WORLD_ATLAS = 3865
 
 # Keystones that suit each style.
 KEYSTONES = {
@@ -149,6 +150,13 @@ def boots_for(style: str, boots: Sequence[dict[str, Any]]) -> dict[str, Any] | N
     return max(suited or boots, key=lambda b: b["play"], default=None)
 
 
+def with_support_item(starter: dict[str, Any] | None, items: ItemCatalog) -> dict[str, Any] | None:
+    """OP.GG lists the support quest item apart from the starts: put it back first."""
+    if not starter or not items.find(WORLD_ATLAS) or WORLD_ATLAS in starter["ids"]:
+        return starter
+    return {**starter, "ids": [WORLD_ATLAS, *starter["ids"]]}
+
+
 def starter_for(style: str, starters: Sequence[dict[str, Any]], items: ItemCatalog, aram: bool) -> dict[str, Any] | None:
     """Most played start. In ARAM it already holds components: one that leads to the style is preferred."""
     suits: dict[str, Callable[[frozenset[str]], bool]] = {
@@ -167,7 +175,12 @@ def starter_for(style: str, starters: Sequence[dict[str, Any]], items: ItemCatal
 
 def situational_for(group: StyleGroup, singles: Sequence[dict[str, Any]], items: ItemCatalog) -> list[int]:
     """Other items of the same style: those of its other builds first, then the most played single items."""
-    pool = [i for b in group.builds[1:] for i in b["ids"]]
+    def fits(iid: int) -> bool:
+        # Attack speed and AP builds never want armor penetration or Manamune, even when a mixed build has them.
+        found = item_styles(items.find(iid))
+        return group.style not in (ONHIT, AP) or bool(found) and LETHALITY not in found
+
+    pool = [i for b in group.builds[1:] for i in b["ids"] if fits(i)]
     pool += [s["ids"][0] for s in sorted(singles, key=lambda s: s["play"], reverse=True)
              if s["ids"] and group.style in item_styles(items.find(s["ids"][0]))]
     return [i for i in dict.fromkeys(pool) if (info := items.find(i)) and info.completed and not info.boots]
