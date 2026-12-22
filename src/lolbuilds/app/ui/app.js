@@ -334,9 +334,9 @@ function renderLive() {
     const noBuild = cur && !b ? `<p class="side-msg${cur.fetching ? " loading" : ""}">${cur.fetching ? "Récupération du build sur OP.GG…" : "Pas de build OP.GG pour ce champion dans ce rôle."}</p>` : "";
     let side, main;
     if (!cs && team) {
-      // En jeu : le build ne change plus, il passe en résumé à gauche ; à droite, les 10 joueurs face à face.
-      const v = variants[state.applied?.variant] ?? variants[sel];
-      side = b ? (v ? gameBuildHtml(b, v) : "") : noBuild;
+      // In game: every build stays listed on the left with the details of the chosen one; the 10 players on the right.
+      const v = variants[sel];
+      side = b ? (v ? variantListHtml(variants, sel, cs, enter) + gameBuildHtml(b, v, state.applied, sel) : "") : noBuild;
       main = lanesHtml(team);
     } else {
       side = !cur ? sideHintHtml(cs) : b ? (variants.length ? variantListHtml(variants, sel, cs, enter) : "") : noBuild;
@@ -454,7 +454,7 @@ function portraitHtml(cur, cs) {
   const c = champ(cur.championId);
   const b = cur.build;
   const phase = cs ? (cur.locked ? "Verrouillé" : cur.preview ? "Aperçu · bon pick" : "Survolé") : "En jeu";
-  const roles = (cur.roles.length ? cur.roles : [cur.role]).filter(Boolean);
+  const roles = (cs && cur.roles.length ? cur.roles : [cur.role]).filter(Boolean);  // in game the position is settled
   const tabs = roles.map((r) => `<button type="button" class="role-tab" data-role="${r}" aria-pressed="${r === cur.role}">
       ${roleIcon(r)}${ROLE_LABEL[r] || r}${r === cur.assigned ? '<span class="assigned" title="Rôle assigné"></span>' : ""}</button>`).join("");
   const meta = cur.fetching ? '<span class="loading">Récupération sur OP.GG…</span>'
@@ -481,7 +481,7 @@ function variantListHtml(variants, sel, cs, enter) {
     const tags = [...(v.tags || []).map((t) => `<span class="tag${t === "Le plus joué" ? " alt" : t.startsWith("Contre ") ? " vs" : t.startsWith("Atypique") ? " atypical" : ""}">${esc(t)}</span>`),
       v.details?.runes?.fallback ? '<span class="tag warn">Échantillon faible</span>' : ""].join("");
     const isApplied = applied && applied.variant === i;
-    const action = !cs ? "" : isApplied ? "Appliqué" : state.busy && i === sel ? "Application…" : "Appliquer";
+    const action = !cs ? (isApplied ? "Appliqué" : i === sel ? "Affiché" : "Voir") : isApplied ? "Appliqué" : state.busy && i === sel ? "Application…" : "Appliquer";
     const items = [...core, ...(boots ? [boots] : [])].map((it) => img("item", it.id, "icon", tipAttr("item", it.id))).join("");
     const spells = orient(v.spells, flashKey).map((s) => img("spell", s, "icon", tipAttr("spell", s))).join("");
     return `<button type="button" class="vrow${i === sel ? " selected" : ""}${isApplied ? " applied" : ""}" data-variant="${i}" aria-pressed="${i === sel}">
@@ -497,15 +497,18 @@ function variantListHtml(variants, sel, cs, enter) {
     <div class="vrows${enter ? " enter" : ""}">${rows}</div>`;
 }
 
-/** En jeu : le build appliqué, en résumé sous le portrait (runes, items, sorts, compétences). */
-function gameBuildHtml(b, v) {
+/** In game: the build chosen in the list (runes, items, spells, skills). Nothing is sent to the game any more. */
+function gameBuildHtml(b, v, applied, sel) {
+  const isApplied = applied?.variant === sel;
+  const note = !applied || isApplied ? "" : `<p class="gb-note">Affiché ici seulement : tes runes et tes sorts restent ceux du build appliqué, suis les items à la main.</p>`;
   const skills = v.details?.skills || b.details?.skills || [];
   const sp = orient(v.spells, state.settings.flashKey);
+  // Items first: they are what can still be followed once the game has started.
   return `<div class="panel game-build">
-      <div class="gb-head"><h3>Build appliqué</h3><span class="gb-spells">${sp.map((s) => img("spell", s, "icon", tipAttr("spell", s))).join("")}</span></div>
-      ${runesHtml(v).replace("<h3>Runes</h3>", "")}</div>
-    <div class="panel game-build">${itemsHtml(v)}</div>
-    ${skills.length ? `<div class="panel game-build">${skillsHtml(skills, v.details?.skillsShared)}</div>` : ""}`;
+      <div class="gb-head"><h3>${isApplied ? "Build appliqué" : esc(variantName(v))}</h3><span class="gb-spells">${sp.map((s) => img("spell", s, "icon", tipAttr("spell", s))).join("")}</span></div>
+      ${note}${itemsHtml(v).replace("<h3>Items</h3>", "")}</div>
+    ${skills.length ? `<div class="panel game-build">${skillsHtml(skills, v.details?.skillsShared)}</div>` : ""}
+    <div class="panel game-build">${runesHtml(v)}</div>`;
 }
 
 /** En jeu : une ligne par poste, mon joueur à gauche et son adversaire en face ; ma lane est détaillée dessous. */

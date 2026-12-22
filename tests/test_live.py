@@ -517,6 +517,16 @@ def test_aram_build_is_fetched_once_per_day(ctrl):
     assert ctrl.live.source.calls.count("build Ahri aram") == 1
 
 
+def test_other_builds_stay_available_once_the_game_starts(ctrl):
+    run(ctrl, ahri_vs([134]))
+    count = len(ctrl.state["current"]["build"]["variants"])
+    ctrl.state["applied"]["variant"], ctrl.state["selection"]["variant"] = 1, 0
+    ctrl.state["phase"] = "GameStart"
+    asyncio.run(ctrl.on_session(None))
+    assert count > 1 and len(ctrl.state["current"]["build"]["variants"]) == count
+    assert ctrl.state["selection"]["variant"] == ctrl.state["applied"]["variant"] == 1
+
+
 def test_aram_option_off_keeps_the_ranked_behaviour(tmp_path, monkeypatch):
     from lolbuilds.config import OpggSettings
 

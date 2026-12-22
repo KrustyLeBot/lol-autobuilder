@@ -321,6 +321,9 @@ class Controller:
             self.state["champSelect"] = None
             if keep:
                 self.state["current"]["preview"] = False
+                applied = (self.state["applied"] or {}).get("variant", -1)
+                if applied >= 0:  # the game opens on the build it was started with; the others stay one click away
+                    self.state["selection"]["variant"] = applied
             else:
                 self.state["current"] = None
                 self.state["applied"] = None

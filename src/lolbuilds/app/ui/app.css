@@ -875,6 +875,7 @@ input[type="range"] { width: 160px; accent-color: var(--gold); }
 .game-build { padding: 10px 12px; }
 .game-build .gb-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
 .game-build .gb-head h3 { margin: 0; }
+.gb-note { margin: 0 0 10px; font-size: 12px; line-height: 1.4; color: var(--text-dim); }
 .gb-spells { display: flex; gap: 4px; }
 .gb-spells .icon { width: 22px; height: 22px; }
 .game-build .rune { grid-template-columns: 20px minmax(0, 1fr); }
